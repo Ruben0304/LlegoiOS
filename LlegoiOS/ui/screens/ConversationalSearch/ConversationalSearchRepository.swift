@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import LlegoShared
 
 @MainActor
 final class ConversationalSearchRepository {

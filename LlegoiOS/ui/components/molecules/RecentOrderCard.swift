@@ -1,4 +1,5 @@
 import SwiftUI
+import LlegoShared
 
 struct RecentOrderCard: View {
     let order: RecentOrder

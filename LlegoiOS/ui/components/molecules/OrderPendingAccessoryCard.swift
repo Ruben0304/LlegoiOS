@@ -1,4 +1,5 @@
 import SwiftUI
+import LlegoShared
 
 @available(iOS 26.0, *)
 struct OrderPendingAccessoryCard: View {

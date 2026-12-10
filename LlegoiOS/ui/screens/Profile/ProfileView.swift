@@ -4,6 +4,7 @@ import CryptoKit
 import MapKit
 import SwiftUI
 import UIKit
+import LlegoShared
 
 struct ProfileView: View {
     @StateObject private var viewModel = ProfileViewModel()

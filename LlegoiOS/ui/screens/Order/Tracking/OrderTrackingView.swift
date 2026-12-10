@@ -1,6 +1,7 @@
 import Combine
 import MapKit
 import SwiftUI
+import LlegoShared
 
 struct OrderTrackingView: View {
     @StateObject private var viewModel: OrderTrackingViewModel

@@ -4,6 +4,7 @@ import CoreLocation
 import Foundation
 import UIKit
 import UserNotifications
+import LlegoShared
 
 @MainActor
 protocol DeliveryNotificationSending {
@@ -685,6 +686,8 @@ class OrderManager: ObservableObject {
             return .delivered
         case .cancelled:
             return .cancelled
+        @unknown default:
+            return .pending
         }
     }
 

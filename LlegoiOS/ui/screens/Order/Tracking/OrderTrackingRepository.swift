@@ -1,6 +1,7 @@
 import Apollo
 import CoreLocation
 import Foundation
+import LlegoShared
 
 @MainActor
 final class OrderTrackingRepository {

@@ -1,6 +1,7 @@
 import Apollo
 import CoreLocation
 import Foundation
+import LlegoShared
 
 @MainActor
 final class OrderListRepository {
@@ -154,6 +155,8 @@ final class OrderListRepository {
         case .cancelled: return .cancelled
         case .unknown:
             assertionFailure("Attempted to map unknown local order status to GraphQL enum")
+            return nil
+        @unknown default:
             return nil
         }
     }

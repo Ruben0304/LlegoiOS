@@ -1,4 +1,5 @@
 import SwiftUI
+import LlegoShared
 
 // Piezas de estado de pedido compartidas por lista, detalle y tracking,
 // para que un mismo estado se vea y se lea igual en toda la app.
@@ -38,7 +39,7 @@ struct OrderStatusStepper: View {
     private var steps: [String] { OrderStatusEnum.steps(isPickup: isPickup) }
 
     var body: some View {
-        if let current = status.stepIndex(isPickup: isPickup) {
+        if let current = status.stepIndex(isPickup: isPickup).map(Int.init) {
             HStack(alignment: .top, spacing: 0) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { index, title in
                     stepView(index: index, title: title, current: current)

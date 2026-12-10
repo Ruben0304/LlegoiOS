@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1C0DE012FDC00000000A001 /* LlegoSharedLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = A1C0DE012FDC00000000A002 /* LlegoSharedLibrary */; };
 		45832FA02FC4C01E00031013 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 45832F9F2FC4C01E00031013 /* PrivacyInfo.xcprivacy */; };
 		87348EA92EE9E4C20055BC0C /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 87348EA82EE9E4C20055BC0C /* GoogleSignIn */; };
 		87348EAB2EE9E4C20055BC0C /* GoogleSignInSwift in Frameworks */ = {isa = PBXBuildFile; productRef = 87348EAA2EE9E4C20055BC0C /* GoogleSignInSwift */; };
@@ -132,6 +133,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1C0DE012FDC00000000A001 /* LlegoSharedLibrary in Frameworks */,
 				87348EAB2EE9E4C20055BC0C /* GoogleSignInSwift in Frameworks */,
 				87D766B02E91C0B5003D2461 /* Lottie in Frameworks */,
 				87348EA92EE9E4C20055BC0C /* GoogleSignIn in Frameworks */,
@@ -235,6 +237,7 @@
 			);
 			name = LlegoiOS;
 			packageProductDependencies = (
+				A1C0DE012FDC00000000A002 /* LlegoSharedLibrary */,
 				87CB52962E90242F00618C59 /* Apollo */,
 				87CB52982E90242F00618C59 /* ApolloAPI */,
 				87CB529A2E90242F00618C59 /* ApolloSQLite */,
@@ -303,6 +306,7 @@
 			mainGroup = 87F968C42E8F622A00EC1A7C;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				A1C0DE012FDC00000000A003 /* XCLocalSwiftPackageReference "../LlegoShared/shared/SwiftPackage/Debug" */,
 				87CB52942E90242F00618C59 /* XCRemoteSwiftPackageReference "apollo-ios" */,
 				87D766AE2E91C0B5003D2461 /* XCRemoteSwiftPackageReference "lottie-ios" */,
 				879D68492EB004D60045F86E /* XCRemoteSwiftPackageReference "stripe-ios-spm" */,
@@ -754,6 +758,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		A1C0DE012FDC00000000A003 /* XCLocalSwiftPackageReference "../LlegoShared/shared/SwiftPackage/Debug" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../LlegoShared/shared/SwiftPackage/Debug;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		87348EA72EE9E4C20055BC0C /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -790,6 +801,10 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		A1C0DE012FDC00000000A002 /* LlegoSharedLibrary */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LlegoSharedLibrary;
+		};
 		87348EA82EE9E4C20055BC0C /* GoogleSignIn */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 87348EA72EE9E4C20055BC0C /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;

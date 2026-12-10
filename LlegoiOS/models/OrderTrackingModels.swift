@@ -1,5 +1,6 @@
 import CoreLocation
 import SwiftUI
+import LlegoShared
 
 // MARK: - Order Tracking Model
 struct OrderTracking {
