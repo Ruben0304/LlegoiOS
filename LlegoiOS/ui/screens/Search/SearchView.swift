@@ -40,6 +40,8 @@ struct SearchView: View {
 
                 ScrollView {
                     VStack(spacing: 0) {
+                        categoryChips
+
                         // Indicador de sync activo
                         if case .syncing(let phase) = syncService.syncStatus {
                             syncProgressBanner(phase: phase)
@@ -89,6 +91,8 @@ struct SearchView: View {
                 }
                 .searchable(
                     text: $searchText,
+                    // .always: con .automatic la barra queda oculta hasta hacer scroll hacia abajo.
+                    placement: .navigationBarDrawer(displayMode: .always),
                     prompt: viewModel.isShowingOfflineFallback ? "Buscar sin internet..." : "Buscar productos o negocios..."
                 )
                 .sheet(item: $configurationCombination, onDismiss: {
@@ -108,12 +112,6 @@ struct SearchView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     downloadMenu
-                }
-                if #available(iOS 26.0, *) {
-                    ToolbarSpacer(.fixed, placement: .navigationBarTrailing)
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    categoryMenu
                 }
             }
             // Siempre intenta por internet primero al presionar "Buscar"
@@ -257,13 +255,14 @@ struct SearchView: View {
             }
         } label: {
             if case .syncing = syncService.syncStatus {
-                Label("Descargando...", systemImage: "arrow.down.circle")
+                ProgressView().controlSize(.small)
             } else {
-                Label("Descargar datos", systemImage: "arrow.down.circle")
+                Image(systemName: "arrow.down.circle")
             }
         }
-        .labelStyle(.titleAndIcon)
+        .tint(gradientManager.currentAccentColor)
         .disabled(syncService.syncStatus != .idle)
+        .accessibilityLabel(syncService.syncStatus == .idle ? "Descargar datos para usar sin internet" : "Descargando datos")
     }
 
     // MARK: - Offline Fallback Banner
@@ -297,32 +296,43 @@ struct SearchView: View {
         .animation(.easeInOut(duration: 0.3), value: viewModel.isShowingOfflineFallback)
     }
 
-    // MARK: - Category Menu
+    // MARK: - Category Chips
 
-    private var categoryMenu: some View {
-        Menu {
-            Button {
-                withAnimation { viewModel.selectedCategory = .products }
-            } label: {
-                Label("Productos", systemImage: "bag")
-            }
-            Button {
-                withAnimation { viewModel.selectedCategory = .stores }
-            } label: {
-                Label("Negocios", systemImage: "storefront")
-            }
-            Button {
-                withAnimation { viewModel.selectedCategory = .both }
-            } label: {
-                Label("Ambos", systemImage: "square.grid.2x2")
-            }
-        } label: {
-            Text(categoryLabel)
-                .foregroundColor(gradientManager.currentAccentColor)
+    /// Qué buscar (productos, negocios o ambos), siempre a la vista y con el color de la sección.
+    private var categoryChips: some View {
+        HStack(spacing: 8) {
+            categoryChip("Ambos", systemImage: "square.grid.2x2", category: .both)
+            categoryChip("Productos", systemImage: "bag", category: .products)
+            categoryChip("Negocios", systemImage: "storefront", category: .stores)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
     }
 
-
+    private func categoryChip(_ title: String, systemImage: String, category: SearchCategory) -> some View {
+        let selected = viewModel.selectedCategory == category
+        let accent = gradientManager.currentAccentColor
+        return Button {
+            UISelectionFeedbackGenerator().selectionChanged()
+            withAnimation(.easeInOut(duration: 0.2)) { viewModel.selectedCategory = category }
+        } label: {
+            Label(title, systemImage: systemImage)
+                .scaledFont(size: 14, weight: .semibold, relativeTo: .subheadline)
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .foregroundStyle(selected ? Color.white : accent)
+                .background {
+                    Capsule().fill(selected ? AnyShapeStyle(accent) : AnyShapeStyle(accent.opacity(0.12)))
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel(title)
+    }
 
     // MARK: - Sync Progress Banner
 
@@ -366,16 +376,6 @@ struct SearchView: View {
         .background(gradientManager.currentAccentColor.opacity(0.88))
         .transition(.move(edge: .top).combined(with: .opacity))
         .animation(.easeInOut(duration: 0.3), value: syncService.syncStatus)
-    }
-
-    // MARK: - Category Menu Helpers
-
-    private var categoryLabel: String {
-        switch viewModel.selectedCategory {
-        case .products: return "Productos"
-        case .stores: return "Negocios"
-        case .both: return "Ambos"
-        }
     }
 
     // MARK: - Search Gradient Background
