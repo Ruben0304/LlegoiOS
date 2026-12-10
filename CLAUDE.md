@@ -279,6 +279,20 @@ Instaladas via SPM (Swift Package Manager):
 - Lottie iOS
 - Stripe iOS SDK
 
+## 🧩 LlegoShared (lógica compartida en Kotlin)
+
+La lógica de pedidos (estado, pago y permisos) vive en el repo `LlegoShared` (`../LlegoShared`) y entra como
+paquete Swift local (`LlegoSharedLibrary`). `models/SharedOrderBridge.swift` es el puente con SwiftUI.
+Plan de migración: `LlegoShared/docs/PLAN_MIGRACION.md`.
+
+- El esquema de Xcode ejecuta `scripts/build-shared.sh` antes de cada build con la configuración de la app
+  (Debug o Release) y copia el resultado a `LlegoShared/shared/SwiftPackage/Current`. Un Archive lleva Release.
+- En un checkout nuevo ejecútalo una vez a mano (`scripts/build-shared.sh`): Xcode resuelve el paquete antes de
+  la acción previa. Requiere JDK 21.
+- Cada archivo que use miembros de esos tipos necesita `import LlegoShared`; los `switch` sobre sus enums
+  necesitan `@unknown default`.
+- CI: `ios-tests.yml` clona `brianmojena/LlegoShared` con el secreto `LLEGO_SHARED_TOKEN`.
+
 ## 🐛 Troubleshooting
 
 ### Regenerar código Apollo

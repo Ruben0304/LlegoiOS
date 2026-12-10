@@ -306,7 +306,7 @@
 			mainGroup = 87F968C42E8F622A00EC1A7C;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				A1C0DE012FDC00000000A003 /* XCLocalSwiftPackageReference "../LlegoShared/shared/SwiftPackage/Debug" */,
+				A1C0DE012FDC00000000A003 /* XCLocalSwiftPackageReference "../LlegoShared/shared/SwiftPackage/Current" */,
 				87CB52942E90242F00618C59 /* XCRemoteSwiftPackageReference "apollo-ios" */,
 				87D766AE2E91C0B5003D2461 /* XCRemoteSwiftPackageReference "lottie-ios" */,
 				879D68492EB004D60045F86E /* XCRemoteSwiftPackageReference "stripe-ios-spm" */,
@@ -759,9 +759,9 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		A1C0DE012FDC00000000A003 /* XCLocalSwiftPackageReference "../LlegoShared/shared/SwiftPackage/Debug" */ = {
+		A1C0DE012FDC00000000A003 /* XCLocalSwiftPackageReference "../LlegoShared/shared/SwiftPackage/Current" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = ../LlegoShared/shared/SwiftPackage/Debug;
+			relativePath = ../LlegoShared/shared/SwiftPackage/Current;
 		};
 /* End XCLocalSwiftPackageReference section */
 

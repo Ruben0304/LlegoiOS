@@ -15,6 +15,23 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # La lógica compartida (Kotlin) vive en otro repo privado. El proyecto de Xcode la busca
+      # en ../LlegoShared, así que se clona dentro del workspace y se enlaza al lado de este repo.
+      # Requiere el secreto LLEGO_SHARED_TOKEN: un token con acceso de lectura a LlegoShared.
+      - name: Clone LlegoShared
+        uses: actions/checkout@v4
+        with:
+          repository: brianmojena/LlegoShared
+          token: ${{ secrets.LLEGO_SHARED_TOKEN }}
+          path: LlegoShared
+      - name: Place LlegoShared next to this repo
+        run: ln -sfn "$GITHUB_WORKSPACE/LlegoShared" "$GITHUB_WORKSPACE/../LlegoShared"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build LlegoShared (Swift package)
+        run: scripts/build-shared.sh Debug
       - name: Use the same Xcode as local development
         run: sudo xcode-select -s /Applications/Xcode_27.0.app
       - name: Choose an available iPhone simulator

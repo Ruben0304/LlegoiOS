@@ -6,6 +6,24 @@
       parallelizeBuildables = "YES"
       buildImplicitDependencies = "YES"
       buildArchitectures = "Automatic">
+      <PreActions>
+         <ExecutionAction
+            ActionType = "Xcode.IDEStandardExecutionActionsCore.ExecutionActionType.ShellScriptAction">
+            <ActionContent
+               title = "Compilar LlegoShared"
+               scriptText = "# Genera el paquete Swift de LlegoShared con la misma configuración que la app,&#10;# para que un Archive (Release) nunca lleve el binario Debug de Kotlin.&#10;&quot;${SRCROOT}/scripts/build-shared.sh&quot; &quot;${CONFIGURATION}&quot;&#10;">
+               <EnvironmentBuildable>
+                  <BuildableReference
+                     BuildableIdentifier = "primary"
+                     BlueprintIdentifier = "87F968CC2E8F622A00EC1A7C"
+                     BuildableName = "LlegoiOS.app"
+                     BlueprintName = "LlegoiOS"
+                     ReferencedContainer = "container:LlegoiOS.xcodeproj">
+                  </BuildableReference>
+               </EnvironmentBuildable>
+            </ActionContent>
+         </ExecutionAction>
+      </PreActions>
       <BuildActionEntries>
          <BuildActionEntry
             buildForTesting = "YES"
