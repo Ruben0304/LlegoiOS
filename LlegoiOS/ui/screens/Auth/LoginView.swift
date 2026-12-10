@@ -353,7 +353,7 @@ struct LoginView: View {
                     .onSubmit { focusedLoginField = .password }
             }
 
-            authField(label: "Contraseña", icon: "lock.fill", isFocused: focusedLoginField == .password) {
+            authField(label: "Contraseña", icon: "lock.fill", isFocused: focusedLoginField == .password, dark: true) {
                 passwordInput(text: $viewModel.password, visible: showLoginPassword, prompt: "Tu contraseña")
                     .textContentType(.password)
                     .focused($focusedLoginField, equals: .password)
@@ -398,7 +398,7 @@ struct LoginView: View {
                     .focused($focusedRegisterField, equals: .phone)
             }
 
-            authField(label: "Contraseña", icon: "lock.fill", isFocused: focusedRegisterField == .password) {
+            authField(label: "Contraseña", icon: "lock.fill", isFocused: focusedRegisterField == .password, dark: true) {
                 passwordInput(text: $viewModel.registerPassword, visible: showRegisterPassword, prompt: "Mínimo 6 caracteres")
                     .textContentType(.newPassword)
                     .focused($focusedRegisterField, equals: .password)
@@ -418,22 +418,36 @@ struct LoginView: View {
         }
     }
 
-    @ViewBuilder
+    /// Oculta, la contraseña se escribe en un `SecureField` real con el texto transparente y encima
+    /// se dibuja una nube de partículas blancas, una por carácter. Al mostrarla, se dispersan.
     private func passwordInput(text: Binding<String>, visible: Bool, prompt: String) -> some View {
-        if visible {
-            TextField("", text: text, prompt: Text(prompt))
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-        } else {
-            SecureField("", text: text, prompt: Text(prompt))
+        let promptText = Text(prompt).foregroundStyle(.white.opacity(0.45))
+        return ZStack(alignment: .leading) {
+            if visible {
+                TextField("", text: text, prompt: promptText)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .foregroundStyle(.white)
+                    .transition(.opacity.animation(.easeOut(duration: 0.4).delay(0.15)))
+            } else {
+                SecureField("", text: text, prompt: promptText)
+                    .foregroundStyle(.clear)
+            }
+            PasswordParticleField(count: text.wrappedValue.count, progress: visible ? 1 : 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
+        .tint(.white)
     }
 
     private func visibilityToggle(visible: Binding<Bool>) -> some View {
-        Button { visible.wrappedValue.toggle() } label: {
+        Button {
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.75)) { visible.wrappedValue.toggle() }
+        } label: {
             Image(systemName: visible.wrappedValue ? "eye.slash.fill" : "eye.fill")
                 .scaledFont(size: 16, weight: .medium, relativeTo: .body)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.white.opacity(0.8))
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -447,21 +461,22 @@ struct LoginView: View {
         label: String,
         icon: String,
         isFocused: Bool,
+        dark: Bool = false,
         @ViewBuilder content: () -> Content,
         @ViewBuilder trailing: () -> Trailing = { EmptyView() }
     ) -> some View {
         HStack(alignment: .center, spacing: 14) {
             Image(systemName: icon)
                 .scaledFont(size: 16, weight: .semibold, relativeTo: .body)
-                .foregroundStyle(isFocused ? accentDeep : accent)
+                .foregroundStyle(dark ? Color.white : (isFocused ? accentDeep : accent))
                 .frame(width: 40, height: 40)
-                .background(Circle().fill(accent.opacity(isFocused ? 0.22 : 0.12)))
+                .background(Circle().fill(dark ? Color.white.opacity(isFocused ? 0.26 : 0.16) : accent.opacity(isFocused ? 0.22 : 0.12)))
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(label)
                     .scaledFont(size: 12, weight: .semibold, relativeTo: .caption)
-                    .foregroundStyle(isFocused ? accentDeep : .secondary)
+                    .foregroundStyle(dark ? Color.white.opacity(0.75) : (isFocused ? accentDeep : .secondary))
                 content()
                     .scaledFont(size: 16, relativeTo: .body)
             }
@@ -472,12 +487,14 @@ struct LoginView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(minHeight: 66)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white))
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(dark ? accentDeep : Color.white))
         .overlay {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(isFocused ? accent : Color.black.opacity(0.06), lineWidth: isFocused ? 1.75 : 1)
+                .strokeBorder(
+                    dark ? Color.white.opacity(isFocused ? 0.55 : 0.12) : (isFocused ? accent : Color.black.opacity(0.06)),
+                    lineWidth: isFocused ? 1.75 : 1)
         }
-        .shadow(color: accent.opacity(isFocused ? 0.18 : 0.06), radius: isFocused ? 12 : 6, y: 3)
+        .shadow(color: (dark ? accentDeep : accent).opacity(isFocused ? 0.25 : 0.08), radius: isFocused ? 12 : 6, y: 3)
         .animation(.easeOut(duration: 0.18), value: isFocused)
     }
 
@@ -567,6 +584,64 @@ struct LoginView: View {
                 )
             }
         }
+    }
+}
+
+/// Una nube de partículas blancas por cada carácter de la contraseña oculta. `progress` pasa de 0
+/// (nube flotando) a 1 (dispersa y desvanecida); al ser `Animatable`, SwiftUI interpola el recorrido.
+private struct PasswordParticleField: View, Animatable {
+    var count: Int
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private static let slotWidth: CGFloat = 9
+    private static let particlesPerCharacter = 7
+    private static let maxCharacters = 40
+    /// Margen extra del lienzo a cada lado y arriba/abajo, para que las partículas puedan dispersarse.
+    private static let bleed: CGFloat = 36
+
+    var body: some View {
+        let bleed = Self.bleed
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: count == 0 || progress >= 1)) { timeline in
+            Canvas { context, size in
+                let time = timeline.date.timeIntervalSinceReferenceDate
+                let ease = progress * progress * (3 - 2 * progress)
+                let visible = min(count, Self.maxCharacters)
+                for index in 0..<visible {
+                    for k in 0..<Self.particlesPerCharacter {
+                        let seed = Double(index * 31 + k * 7 + 3)
+                        let a = Self.noise(seed), b = Self.noise(seed + 1.7), c = Self.noise(seed + 4.3)
+                        let phase = c * 6.28
+                        let driftX = sin(time * (0.8 + a) + phase) * 2.4
+                        let driftY = cos(time * (0.7 + b) + phase) * 3.2
+                        let angle = c * 6.28
+                        let distance = (26 + a * 52) * ease
+                        let x = bleed + Self.slotWidth * (CGFloat(index) + 0.5)
+                            + (a - 0.5) * Self.slotWidth * 1.1 + driftX + cos(angle) * distance
+                        let y = size.height / 2 + (b - 0.5) * 13 + driftY + sin(angle) * distance - 18 * ease
+                        let radius = 0.9 + b * 1.3
+                        let opacity = (0.5 + 0.5 * c) * pow(max(0, 1 - progress), 1.2)
+                        guard opacity > 0.01 else { continue }
+                        context.fill(
+                            Path(ellipseIn: CGRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)),
+                            with: .color(.white.opacity(opacity)))
+                    }
+                }
+            }
+        }
+        .frame(height: 24 + bleed * 2)
+        .padding(.horizontal, -bleed)
+        .padding(.vertical, -bleed)
+    }
+
+    /// Número pseudoaleatorio estable en 0...1: cada partícula conserva su sitio entre fotogramas.
+    private static func noise(_ seed: Double) -> Double {
+        let value = sin(seed * 12.9898) * 43758.5453
+        return value - value.rounded(.down)
     }
 }
 
