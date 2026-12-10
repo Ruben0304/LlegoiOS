@@ -3,7 +3,7 @@
   "schemaDownloadConfiguration": {
     "downloadMethod": {
       "introspection": {
-        "endpointURL": "https://llegobackend-production.up.railway.app/graphql",
+        "endpointURL": "https://llego-dev.suncarsrl.com/graphql",
         "httpMethod": {
           "POST": {}
         },

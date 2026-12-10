@@ -266,7 +266,7 @@ Ver `PaymentManager.swift` como referencia.
 
 ## 🌐 Backend
 
-- **URL**: `https://llegobackend-production.up.railway.app/graphql`
+- **URL**: `https://llego-dev.suncarsrl.com/graphql`
 - **Schema**: Ver `schema.graphqls`
 - **Queries**: Ver archivos `*.graphql` en raíz
 
@@ -305,7 +305,7 @@ rm -rf LlegoiOS/GraphQL/Operations
 ### Actualizar schema
 ```bash
 npx --yes @apollo/rover graph introspect \
-  https://llegobackend-production.up.railway.app/graphql \
+  https://llego-dev.suncarsrl.com/graphql \
   > schema.graphqls
 ```
 
@@ -326,7 +326,7 @@ la app pide uno que no existe, el compilador no se entera y falla en el disposit
 usuario. Por eso el CI valida las operaciones contra el schema **real de producción**.
 
 - **Qué comprueba.** `scripts/ci/validate_graphql_contract.py` descarga por introspección el
-  schema de `https://llegobackend-production.up.railway.app/graphql` y valida todas las
+  schema de `https://llego-dev.suncarsrl.com/graphql` y valida todas las
   operaciones del repo:
   - los `.graphql` de la raíz y de `graphql/`, con fragments compartidos entre archivos;
   - las queries crudas en cadenas `"""` de Swift (`PaymentRepository`, `CreateOrderRepository`, `ConversationalSearchRepository`, ...).

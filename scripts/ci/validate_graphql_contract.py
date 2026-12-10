@@ -76,7 +76,7 @@ except ImportError:  # pragma: no cover - mensaje claro en lugar de un traceback
     )
     raise SystemExit(2)
 
-DEFAULT_URL = "https://llegobackend-production.up.railway.app/graphql"
+DEFAULT_URL = "https://llego-dev.suncarsrl.com/graphql"
 
 # Consultas de introspección, de la más completa a la básica. La primera incluye los
 # argumentos y campos de input deprecados; la segunda es el respaldo por si el servidor

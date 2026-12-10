@@ -122,7 +122,7 @@ private actor AIChatBackendClient {
     private let jsonDecoder = JSONDecoder()
 
     init(baseURL: String) {
-        let httpURL = URL(string: "\(baseURL)/graphql") ?? URL(string: "https://llegobackend-production.up.railway.app/graphql")!
+        let httpURL = URL(string: "\(baseURL)/graphql") ?? URL(string: "https://llego-dev.suncarsrl.com/graphql")!
         endpointURL = httpURL
 
         if var components = URLComponents(url: httpURL, resolvingAgainstBaseURL: false) {

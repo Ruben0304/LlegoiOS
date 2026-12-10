@@ -75,7 +75,7 @@ actor OrderTrackingRealtimeClient {
     init(baseURL: String, socketFactory: OrderTrackingWebSocketFactory) {
         self.socketFactory = socketFactory
         let httpURL = URL(string: "\(baseURL)/graphql")
-            ?? URL(string: "https://llegobackend-production.up.railway.app/graphql")!
+            ?? URL(string: "https://llego-dev.suncarsrl.com/graphql")!
 
         if var components = URLComponents(url: httpURL, resolvingAgainstBaseURL: false) {
             components.scheme = components.scheme == "https" ? "wss" : "ws"

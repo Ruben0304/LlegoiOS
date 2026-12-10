@@ -646,7 +646,7 @@ class CartRepository {
 
         guard
             let url = URL(
-                string: "https://llegobackend-production.up.railway.app/payments/validate")
+                string: "https://llego-dev.suncarsrl.com/payments/validate")
         else {
             completion(
                 .failure(

@@ -40,6 +40,6 @@ jobs:
       - name: Validar las operaciones contra el schema de producción
         env:
           # Opcional: variable de repositorio (Settings > Variables) para apuntar a otro
-          # entorno. Si está vacía se usa https://llegobackend-production.up.railway.app/graphql
+          # entorno. Si está vacía se usa https://llego-dev.suncarsrl.com/graphql
           LLEGO_GRAPHQL_URL: ${{ vars.LLEGO_GRAPHQL_URL }}
         run: python scripts/ci/validate_graphql_contract.py

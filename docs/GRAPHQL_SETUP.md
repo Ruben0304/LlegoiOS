@@ -75,7 +75,7 @@ final class ApolloClientManager: @unchecked Sendable {
     nonisolated(unsafe) static let shared = ApolloClientManager()
 
     private(set) lazy var apollo: ApolloClient = {
-        let url = URL(string: "https://llegobackend-production.up.railway.app/graphql")!
+        let url = URL(string: "https://llego-dev.suncarsrl.com/graphql")!
         let store = ApolloStore(cache: cache)
         return ApolloClient(url: url)
     }()
@@ -248,7 +248,7 @@ apolloClient.fetch(
 ```bash
 # Descargar schema actualizado del backend
 npx --yes @apollo/rover graph introspect \
-  https://llegobackend-production.up.railway.app/graphql \
+  https://llego-dev.suncarsrl.com/graphql \
   > schema.graphqls
 ```
 
@@ -492,6 +492,6 @@ Al crear un nuevo ViewModel, verificar:
 
 ## Backend
 
-- **URL**: `https://llegobackend-production.up.railway.app/graphql`
+- **URL**: `https://llego-dev.suncarsrl.com/graphql`
 - **Schema**: `schema.graphqls`
 - **Queries**: `*.graphql` en raíz del proyecto

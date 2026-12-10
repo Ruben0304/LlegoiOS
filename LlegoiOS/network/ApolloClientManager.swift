@@ -6,7 +6,7 @@ final class ApolloClientManager: @unchecked Sendable {
     nonisolated(unsafe) static let shared = ApolloClientManager()
     
     static let baseURL = ProcessInfo.processInfo.environment["LLEGO_TEST_MODE"] == "1"
-        ? "https://llego-test.invalid" : "https://llegobackend-production.up.railway.app"
+        ? "https://llego-test.invalid" : "https://llego-dev.suncarsrl.com"
 
     private(set) lazy var apollo: ApolloClient = {
         return ApolloClient(networkTransport: networkTransport, store: store)
