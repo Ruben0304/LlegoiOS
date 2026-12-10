@@ -43,23 +43,17 @@ struct ProductFeedView: View {
                     }
                 }
             }
+            // Sin barra translúcida: el desvanecido de `topFade` ocupa su lugar.
+            .overlay(alignment: .top) { topFade }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
-                // "Para ti" al lado izquierdo
+                // Título pequeño y centrado
                 if #available(iOS 26.0, *) {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Text(appModeManager.isSimple ? "Inicio" : "Explorar")
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundColor(Color.adaptiveOnBackground(colorScheme))
-                            .fixedSize()
-                    }
-                    .sharedBackgroundVisibility(.hidden)
+                    ToolbarItem(placement: .principal) { feedTitle }
+                        .sharedBackgroundVisibility(.hidden)
                 } else {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Text(appModeManager.isSimple ? "Inicio" : "Explorar")
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundColor(Color.adaptiveOnBackground(colorScheme))
-                            .fixedSize()
-                    }
+                    ToolbarItem(placement: .principal) { feedTitle }
                 }
 
                 // Botón de favoritos
@@ -161,6 +155,37 @@ struct ProductFeedView: View {
         }
     }
 
+    // MARK: - Título y desvanecido superior
+
+    private var feedTitle: some View {
+        Text(appModeManager.isSimple ? "Inicio" : "Explorar")
+            .font(.system(size: 15, weight: .semibold, design: .rounded))
+            .tracking(0.3)
+            .foregroundColor(Color.adaptiveOnBackground(colorScheme))
+            .fixedSize()
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// Degradado del color del fondo que cubre la barra de estado y la de navegación y se
+    /// desvanece hacia abajo: el feed entra y sale por arriba sin una banda translúcida fija.
+    private var topFade: some View {
+        let palette = gradientManager.getCurrentGradientPalette()
+        let tone = Color(.systemBackground).mix(with: palette.veryLight, by: 0.4)
+        return GeometryReader { proxy in
+            LinearGradient(
+                stops: [
+                    .init(color: tone.opacity(0.97), location: 0),
+                    .init(color: tone.opacity(0.88), location: 0.55),
+                    .init(color: tone.opacity(0), location: 1),
+                ],
+                startPoint: .top, endPoint: .bottom)
+                .frame(height: proxy.safeAreaInsets.top + 18)
+        }
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     // MARK: - Feed Gradient Background
     private var feedGradientBackground: some View {
         let palette = gradientManager.getCurrentGradientPalette()
@@ -234,6 +259,7 @@ struct ProductFeedView: View {
             }
         }
         .modifier(FeedScrollCollapseModifier(isCompact: $isSwitcherCompact))
+        .modifier(HideTopScrollEdgeEffect())
         .refreshable { await refreshFeed() }
     }
 
@@ -1943,4 +1969,15 @@ struct ExplorarProductCard: View {
 
 #Preview {
     ProductFeedView()
+}
+
+/// iOS 26 difumina por sí solo el borde superior del scroll; el feed usa su propio degradado.
+private struct HideTopScrollEdgeEffect: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            content
+        }
+    }
 }
