@@ -263,6 +263,7 @@ struct ProductFeedView: View {
         }
         .modifier(FeedScrollCollapseModifier(isCompact: $isSwitcherCompact))
         .modifier(FeedTitleCollapseModifier(isCollapsed: $isTitleCollapsed))
+        .modifier(SoftTopScrollEdge())
         .refreshable { await refreshFeed() }
     }
 
@@ -1989,3 +1990,15 @@ struct ExplorarProductCard: View {
     ProductFeedView()
 }
 
+
+/// El borde de scroll por defecto de iOS 26 acaba en una línea nítida bajo la barra; el estilo suave
+/// desvanece el blur de forma gradual.
+private struct SoftTopScrollEdge: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            content
+        }
+    }
+}
