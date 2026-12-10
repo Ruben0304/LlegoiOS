@@ -132,3 +132,15 @@ enum OrderPermissionPolicy {
             status: status, paymentStatus: paymentStatus, paymentMethodType: paymentMethodType)
     }
 }
+
+// MARK: - Cliente GraphQL de LlegoShared
+
+enum SharedApi {
+    /// Configura la URL del backend del cliente Kotlin una sola vez (`static let` se inicializa de forma
+    /// perezosa y segura entre hilos). La URL es la misma que usa Apollo iOS, incluido el modo de tests.
+    private static let configured: Void = {
+        ExportedKotlinPackages.cu.llego.shared.api.LlegoApi.shared.configure(baseUrl: ApolloClientManager.baseURL)
+    }()
+
+    static func ensureConfigured() { _ = configured }
+}

@@ -1,11 +1,15 @@
-import Apollo
 import CoreLocation
+import ExportedKotlinPackages
 import Foundation
 import LlegoShared
 
+/// Lista de pedidos del cliente. La petición GraphQL, el mapeo de estados y la detección de sesión
+/// caducada viven en LlegoShared (`OrdersApi`); aquí solo se adapta al modelo de UI (`RecentOrder`).
 @MainActor
 final class OrderListRepository {
-    private let apolloClient = ApolloClientManager.shared.apollo
+    private typealias Api = ExportedKotlinPackages.cu.llego.shared.api.OrdersApi
+
+    init() { SharedApi.ensureConfigured() }
 
     // MARK: - Fetch Orders
 
@@ -15,8 +19,6 @@ final class OrderListRepository {
         offset: Int = 0,
         completion: @escaping @Sendable (Result<OrderListResult, Error>) -> Void
     ) {
-        let client = apolloClient
-
         Task { @MainActor in
             guard let jwt = AuthManager.shared.getAccessToken() else {
                 completion(
@@ -26,99 +28,36 @@ final class OrderListRepository {
                             userInfo: [NSLocalizedDescriptionKey: "No autenticado"])))
                 return
             }
+            let generation = AuthManager.shared.sessionGeneration
 
-            let graphQLStatus: GraphQLNullable<GraphQLEnum<LlegoAPI.OrderStatusEnum>>
-            if let status = status {
-                if let mapped = mapStatusToGraphQL(status) {
-                    graphQLStatus = .some(.case(mapped))
-                } else {
-                    print("⚠️ Ignoring unmappable order status filter '\(status.rawValue)'")
-                    graphQLStatus = .none
-                }
-            } else {
-                graphQLStatus = .none
+            let outcome: ExportedKotlinPackages.cu.llego.shared.orders.OrderListOutcome
+            do {
+                outcome = try await Api.shared.fetchMyOrders(
+                    accessToken: jwt, tokenType: AuthManager.shared.tokenType, status: status,
+                    limit: Int32(limit), offset: Int32(offset))
+            } catch {
+                print("❌ Network error: \(error.localizedDescription)")
+                completion(.failure(error))
+                return
             }
 
-            let query = LlegoAPI.GetMyOrdersQuery(
-                status: graphQLStatus,
-                limit: .some(Int32(limit)),
-                offset: .some(Int32(offset)),
-                jwt: jwt
-            )
-
-            client.fetchCompat(query: query, cachePolicy: .fetchIgnoringCacheData) {
-                [weak self] result in
-                Task { @MainActor in
-                    guard let self = self else { return }
-
-                    switch result {
-                    case .success(let graphQLResult):
-                        if let errors = graphQLResult.errors {
-                            print("❌ GraphQL Errors: \(errors)")
-                            completion(
-                                .failure(
-                                    NSError(
-                                        domain: "GraphQL", code: -1,
-                                        userInfo: [
-                                            NSLocalizedDescriptionKey: errors.first?
-                                                .localizedDescription ?? "Error desconocido"
-                                        ])))
-                            return
-                        }
-
-                        guard let data = graphQLResult.data?.myOrders else {
-                            completion(
-                                .success(OrderListResult(orders: [], totalCount: 0, hasMore: false))
-                            )
-                            return
-                        }
-
-                        let orders = data.orders.map { order -> RecentOrder in
-                            let technicalStatus = self.mapGraphQLToStatus(order.status)
-                            let visibleStatus = self.mapGraphQLToStatus(order.customerVisibleStatus)
-                            let deliveryMode = self.mapFulfillmentMode(order.deliveryMode)
-
-                            let items = order.items.map { item in
-                                OrderListItem(
-                                    id: item.productId,
-                                    name: item.name,
-                                    quantity: item.quantity,
-                                    imageUrl: item.imageUrlMuyBaja ?? item.imageUrl
-                                )
-                            }
-
-                            return RecentOrder(
-                                id: order.id,
-                                orderNumber: order.orderNumber,
-                                storeName: order.branch.name,
-                                storeImageUrl: order.branch.avatarUrl,
-                                date: self.parseDate(order.createdAt) ?? Date(),
-                                total: order.total,
-                                currency: order.currency,
-                                customerVisibleStatus: visibleStatus,
-                                status: technicalStatus,
-                                deadlineAt: order.deadlineAt.flatMap { self.parseDate($0) },
-                                paymentStatus: self.mapGraphQLToPaymentStatus(order.paymentStatus),
-                                itemCount: order.items.count,
-                                items: items,
-                                fulfillmentMode: deliveryMode
-                            )
-                        }
-
-                        let result = OrderListResult(
-                            orders: orders,
-                            totalCount: data.totalCount,
-                            hasMore: data.hasMore
-                        )
-
-                        completion(.success(result))
-
-                    case .failure(let error):
-                        print("❌ Network error: \(error.localizedDescription)")
-                        completion(.failure(error))
-                    }
-                }
+            if outcome.sessionInvalidated {
+                await AuthenticatedURLSession.invalidateSession(token: jwt, generation: generation)
             }
+            if let message = outcome.errorMessage {
+                print("❌ GraphQL Errors: \(message)")
+                completion(
+                    .failure(
+                        NSError(domain: "GraphQL", code: -1, userInfo: [NSLocalizedDescriptionKey: message])))
+                return
+            }
+
+            completion(
+                .success(
+                    OrderListResult(
+                        orders: outcome.orders.map(Self.recentOrder),
+                        totalCount: Int(outcome.totalCount),
+                        hasMore: outcome.hasMore)))
         }
     }
 
@@ -139,83 +78,34 @@ final class OrderListRepository {
 
     // MARK: - Helpers
 
-    private func mapStatusToGraphQL(_ status: OrderStatusEnum) -> LlegoAPI.OrderStatusEnum? {
-        switch status {
-        case .awaitingDeliveryAcceptance: return .awaitingDeliveryAcceptance
-        case .pendingPayment: return .pendingPayment
-        case .paymentInProgress: return .pendingPayment
-        case .pendingAcceptance: return .pendingAcceptance
-        case .modifiedByStore: return .modifiedByStore
-        case .rejectedByStore: return .rejectedByStore
-        case .accepted: return .accepted
-        case .preparing: return .preparing
-        case .readyForPickup: return .readyForPickup
-        case .onTheWay: return .onTheWay
-        case .delivered: return .delivered
-        case .cancelled: return .cancelled
-        case .unknown:
-            assertionFailure("Attempted to map unknown local order status to GraphQL enum")
-            return nil
-        @unknown default:
-            return nil
-        }
+    private static func recentOrder(
+        _ order: ExportedKotlinPackages.cu.llego.shared.orders.OrderSummary
+    ) -> RecentOrder {
+        RecentOrder(
+            id: order.id,
+            orderNumber: order.orderNumber,
+            storeName: order.storeName,
+            storeImageUrl: order.storeImageUrl,
+            date: order.createdAtMillis.map(date(fromMillis:)) ?? Date(),
+            total: order.total,
+            currency: order.currency,
+            customerVisibleStatus: order.customerVisibleStatus,
+            status: order.status,
+            deadlineAt: order.deadlineAtMillis.map(date(fromMillis:)),
+            paymentStatus: order.paymentStatus,
+            itemCount: Int(order.itemCount),
+            items: order.items.map {
+                OrderListItem(id: $0.id, name: $0.name, quantity: Int($0.quantity), imageUrl: $0.imageUrl)
+            },
+            fulfillmentMode: mapFulfillmentMode(order.deliveryMode)
+        )
     }
 
-    private func mapGraphQLToStatus(_ status: GraphQLEnum<LlegoAPI.OrderStatusEnum>)
-        -> OrderStatusEnum
-    {
-        switch status {
-        case .case(let value):
-            switch value {
-            case .awaitingDeliveryAcceptance: return .awaitingDeliveryAcceptance
-            case .pendingPayment: return .pendingPayment
-            case .paymentInProgress:
-                print("ℹ️ Legacy order status PAYMENT_IN_PROGRESS received from GraphQL")
-                return .paymentInProgress
-            case .pendingAcceptance: return .pendingAcceptance
-            case .modifiedByStore: return .modifiedByStore
-            case .rejectedByStore: return .rejectedByStore
-            case .accepted: return .accepted
-            case .preparing: return .preparing
-            case .readyForPickup: return .readyForPickup
-            case .onTheWay: return .onTheWay
-            case .delivered: return .delivered
-            case .cancelled: return .cancelled
-            }
-        case .unknown:
-            print("⚠️ Unknown order status enum received from GraphQL")
-            return .unknown
-        }
+    private static func date(fromMillis millis: Int64) -> Date {
+        Date(timeIntervalSince1970: Double(millis) / 1000)
     }
 
-    private func parseDate(_ dateString: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: dateString) {
-            return date
-        }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: dateString)
-    }
-
-    private func mapGraphQLToPaymentStatus(
-        _ status: GraphQLEnum<LlegoAPI.PaymentStatusEnum>
-    ) -> PaymentStatusEnum {
-        switch status {
-        case .case(let value):
-            switch value {
-            case .pending: return .pending
-            case .validated: return .validated
-            case .completed: return .completed
-            case .failed: return .failed
-            case .cancelled: return .cancelled
-            }
-        case .unknown:
-            return .pending
-        }
-    }
-
-    private func mapFulfillmentMode(_ rawValue: String) -> FulfillmentMode {
+    private static func mapFulfillmentMode(_ rawValue: String) -> FulfillmentMode {
         switch rawValue.uppercased() {
         case FulfillmentMode.pickup.rawValue:
             return .pickup
