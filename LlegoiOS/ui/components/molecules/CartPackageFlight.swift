@@ -123,6 +123,13 @@ final class CartPackageAnimation: ObservableObject {
     func cancel() {
         flight = nil
     }
+
+    /// Espera a que el paquete llegue al carrito y un poco más: la confirmación del botón
+    /// no debe apagarse (ni quedar desactivada sin color) con el vuelo aún en el aire.
+    func waitForFeedbackEnd() async {
+        while flight != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+        try? await Task.sleep(for: .milliseconds(900))
+    }
 }
 
 /// Lives above the NavigationStack so the package can reach the toolbar.

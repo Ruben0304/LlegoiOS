@@ -121,7 +121,7 @@ struct CartPurchaseBar: View {
             .padding(.horizontal, 14)
             .foregroundStyle(.primary)
             .modifier(PurchaseGlassSurface(
-                tint: (isAdded ? Color.green : accent).opacity(isEnabled ? 0.32 : 0.08),
+                tint: (isAdded ? Color.green : accent).opacity(isEnabled || isAdded ? 0.32 : 0.08),
                 reduceTransparency: reduceTransparency))
             .contentShape(RoundedRectangle(cornerRadius: 18))
         }
@@ -129,6 +129,7 @@ struct CartPurchaseBar: View {
         .background(CartFlightFrameReader(onChange: onAddButtonFrameChange))
         .disabled(!isEnabled || isAdded)
         .animation(.easeInOut(duration: 0.18), value: isAdded)
+        .animation(.easeInOut(duration: 0.18), value: isEnabled)
         .accessibilityLabel(isAdded ? "Añadido al carrito" : "Añadir al carrito")
         .accessibilityValue("\(quantity) unidades, \(total)")
     }
