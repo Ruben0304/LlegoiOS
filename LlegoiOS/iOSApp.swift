@@ -15,6 +15,10 @@ struct iOSApp: App {
 
     @MainActor
     init() {
+        let tabFont = UIFont.systemFont(ofSize: 10, weight: .semibold)
+        let roundedTabFont = tabFont.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 10) } ?? tabFont
+        UITabBarItem.appearance().setTitleTextAttributes([.font: roundedTabFont], for: .normal)
+        UITabBarItem.appearance().setTitleTextAttributes([.font: roundedTabFont], for: .selected)
         if Self.isTestMode {
             self.sharedModelContainer = nil
             self.modelContainerErrorMessage = nil

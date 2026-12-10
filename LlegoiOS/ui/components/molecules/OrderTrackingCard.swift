@@ -118,6 +118,7 @@ struct OrderTrackingCard: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+        .llegoGlassHighlights()
         .contentShape(Rectangle())
         .onTapGesture {
             onTap()

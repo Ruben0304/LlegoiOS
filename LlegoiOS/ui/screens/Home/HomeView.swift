@@ -280,7 +280,7 @@ struct HomeView: View {
                                         .contentShape(Rectangle())
                                 }
                                 .accessibilityLabel("Modelo anterior")
-                                .glassEffect(.regular.interactive(), in: .circle)
+                                .buttonStyle(.llegoGlass(padded: false))
                             } else {
                                 Button(action: previousModel) {
                                     Image(systemName: "chevron.left")
@@ -321,7 +321,7 @@ struct HomeView: View {
                                         .contentShape(Rectangle())
                                 }
                                 .accessibilityLabel("Modelo siguiente")
-                                .glassEffect(.regular.interactive(), in: .circle)
+                                .buttonStyle(.llegoGlass(padded: false))
                             } else {
                                 Button(action: nextModel) {
                                     Image(systemName: "chevron.right")
