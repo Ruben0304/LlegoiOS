@@ -159,37 +159,47 @@ struct ProductFeedView: View {
         let palette = gradientManager.getCurrentGradientPalette()
         let tone = Color(.systemBackground).mix(with: palette.veryLight, by: 0.4)
         let collapsed = isTitleCollapsed
-        return GeometryReader { proxy in
-            let top = proxy.safeAreaInsets.top
-            ZStack(alignment: .top) {
-                ZStack {
-                    Rectangle().fill(.ultraThinMaterial)
-                    LinearGradient(colors: [tone.opacity(0.75), tone.opacity(0.35)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
-                .mask(
-                    LinearGradient(
-                        stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.62),
-                                .init(color: .clear, location: 1)],
-                        startPoint: .top, endPoint: .bottom))
-                .frame(height: top + 22)
-                .opacity(collapsed ? 1 : 0)
+        // Altura real de la barra de estado/isla dinámica: dentro de un overlay `safeAreaInsets` puede
+        // llegar a 0 y el título quedaría fuera de la pantalla.
+        let statusBar = Self.windowTopInset
+        return Color.clear
+            .ignoresSafeArea()
+            .overlay(alignment: .top) {
+                ZStack(alignment: .top) {
+                    ZStack {
+                        Rectangle().fill(.ultraThinMaterial)
+                        LinearGradient(colors: [tone.opacity(0.75), tone.opacity(0.35)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
+                    .mask(
+                        LinearGradient(
+                            stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.62),
+                                    .init(color: .clear, location: 1)],
+                            startPoint: .top, endPoint: .bottom))
+                    .frame(height: statusBar + 44 + 22)
+                    .opacity(collapsed ? 1 : 0)
 
-                Text(feedTitleText)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundColor(Color.adaptiveOnBackground(colorScheme))
-                    .fixedSize()
-                    .scaleEffect(collapsed ? 0.68 : 1)
-                    .padding(.leading, collapsed ? 0 : 20)
-                    .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
-                    .frame(height: 44)
-                    .offset(y: top - 44)
-                    .accessibilityAddTraits(.isHeader)
+                    Text(feedTitleText)
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundColor(Color.adaptiveOnBackground(colorScheme))
+                        .fixedSize()
+                        .scaleEffect(collapsed ? 0.68 : 1)
+                        .padding(.leading, collapsed ? 0 : 20)
+                        .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
+                        .frame(height: 44)
+                        .offset(y: statusBar)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                .animation(.spring(response: 0.42, dampingFraction: 0.86), value: collapsed)
             }
-            .animation(.spring(response: 0.42, dampingFraction: 0.86), value: collapsed)
-        }
-        .ignoresSafeArea(edges: .top)
-        .allowsHitTesting(false)
+            .allowsHitTesting(false)
+    }
+
+    private static var windowTopInset: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?.safeAreaInsets.top ?? 47
     }
 
     // MARK: - Feed Gradient Background
