@@ -45,11 +45,20 @@ struct ProductFeedView: View {
                     }
                 }
             }
-            // Sin barra translúcida: `topBar` dibuja el título y, al scrollear, el blur degradado.
-            .overlay(alignment: .top) { topBar }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
+                // Dos títulos en la barra del sistema: el grande (izquierda) se funde con el pequeño
+                // (centro) al scrollear. El blur degradado de debajo lo pone iOS en el borde del scroll.
+                if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .navigationBarLeading) { largeFeedTitle }
+                        .sharedBackgroundVisibility(.hidden)
+                    ToolbarItem(placement: .principal) { smallFeedTitle }
+                        .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .navigationBarLeading) { largeFeedTitle }
+                    ToolbarItem(placement: .principal) { smallFeedTitle }
+                }
+
                 // Botón de favoritos
                 ToolbarItem(placement: .navigationBarTrailing) {
                     if favoritesManager.favoriteItemCount > 0 {
@@ -153,53 +162,31 @@ struct ProductFeedView: View {
 
     private var feedTitleText: String { appModeManager.isSimple ? "Inicio" : "Explorar" }
 
-    /// Parado arriba: título grande a la izquierda. Al scrollear: el título se encoge hacia el centro
-    /// y aparece un blur con degradado que desvanece el contenido por debajo de la barra.
-    private var topBar: some View {
-        let palette = gradientManager.getCurrentGradientPalette()
-        let tone = Color(.systemBackground).mix(with: palette.veryLight, by: 0.4)
-        let collapsed = isTitleCollapsed
-        // Altura real de la barra de estado/isla dinámica: dentro de un overlay `safeAreaInsets` puede
-        // llegar a 0 y el título quedaría fuera de la pantalla.
-        let statusBar = Self.windowTopInset
-        return Color.clear
-            .ignoresSafeArea()
-            .overlay(alignment: .top) {
-                ZStack(alignment: .top) {
-                    ZStack {
-                        Rectangle().fill(.ultraThinMaterial)
-                        LinearGradient(colors: [tone.opacity(0.75), tone.opacity(0.35)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-                    .mask(
-                        LinearGradient(
-                            stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.62),
-                                    .init(color: .clear, location: 1)],
-                            startPoint: .top, endPoint: .bottom))
-                    .frame(height: statusBar + 44 + 22)
-                    .opacity(collapsed ? 1 : 0)
-
-                    Text(feedTitleText)
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(Color.adaptiveOnBackground(colorScheme))
-                        .fixedSize()
-                        .scaleEffect(collapsed ? 0.68 : 1)
-                        .padding(.leading, collapsed ? 0 : 20)
-                        .frame(maxWidth: .infinity, alignment: collapsed ? .center : .leading)
-                        .frame(height: 44)
-                        .offset(y: statusBar)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                .animation(.spring(response: 0.42, dampingFraction: 0.86), value: collapsed)
-            }
-            .allowsHitTesting(false)
+    private var largeFeedTitle: some View {
+        Text(feedTitleText)
+            .font(.system(size: 22, weight: .semibold))
+            .foregroundColor(Color.adaptiveOnBackground(colorScheme))
+            .fixedSize()
+            .opacity(isTitleCollapsed ? 0 : 1)
+            .scaleEffect(isTitleCollapsed ? 0.7 : 1, anchor: .leading)
+            .blur(radius: isTitleCollapsed ? 4 : 0)
+            .animation(.spring(response: 0.4, dampingFraction: 0.86), value: isTitleCollapsed)
+            .accessibilityHidden(isTitleCollapsed)
+            .accessibilityAddTraits(.isHeader)
     }
 
-    private static var windowTopInset: CGFloat {
-        UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow)?.safeAreaInsets.top ?? 47
+    private var smallFeedTitle: some View {
+        Text(feedTitleText)
+            .font(.system(size: 15, weight: .semibold, design: .rounded))
+            .tracking(0.3)
+            .foregroundColor(Color.adaptiveOnBackground(colorScheme))
+            .fixedSize()
+            .opacity(isTitleCollapsed ? 1 : 0)
+            .scaleEffect(isTitleCollapsed ? 1 : 1.35)
+            .blur(radius: isTitleCollapsed ? 0 : 4)
+            .animation(.spring(response: 0.4, dampingFraction: 0.86), value: isTitleCollapsed)
+            .accessibilityHidden(!isTitleCollapsed)
+            .accessibilityAddTraits(.isHeader)
     }
 
     // MARK: - Feed Gradient Background
@@ -275,7 +262,6 @@ struct ProductFeedView: View {
             }
         }
         .modifier(FeedScrollCollapseModifier(isCompact: $isSwitcherCompact))
-        .modifier(HideTopScrollEdgeEffect())
         .modifier(FeedTitleCollapseModifier(isCollapsed: $isTitleCollapsed))
         .refreshable { await refreshFeed() }
     }
@@ -2003,13 +1989,3 @@ struct ExplorarProductCard: View {
     ProductFeedView()
 }
 
-/// iOS 26 difumina por sí solo el borde superior del scroll; el feed usa su propio degradado.
-private struct HideTopScrollEdgeEffect: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.scrollEdgeEffectHidden(true, for: .top)
-        } else {
-            content
-        }
-    }
-}
