@@ -361,8 +361,8 @@ struct HomeView: View {
                     
                     // Spiral Animation Overlay - Posicionada donde se toca
                     if isPressing {
-                        SpiralAnimationView(progress: pressProgress)
-                            .position(pressLocation) // Colocar exactamente donde se presiona
+                        // Halo arcoíris bajo el dedo y borde luminoso que se enciende con el mantenido.
+                        IntelligencePressEffect(progress: pressProgress, origin: pressLocation)
                             .transition(.opacity)
                             .zIndex(100)
                     }
@@ -390,9 +390,13 @@ struct HomeView: View {
             )
             
             .fullScreenCover(isPresented: $navigateToConversationalSearch) {
-                NavigationStack {
-                    ConversationalSearchView(categoryIndex: currentIndex)
+                // Sin la subida de abajo: la IA se abre en círculo desde donde se pulsó.
+                IntelligenceReveal(origin: pressLocation) {
+                    NavigationStack {
+                        ConversationalSearchView(categoryIndex: currentIndex)
+                    }
                 }
+                .presentationBackground(.clear)
             }
             .fullScreenCover(isPresented: $showCart) {
                 CartView()
@@ -693,7 +697,10 @@ struct HomeView: View {
         
         // Navegar a ConversationalSearchView
         DispatchQueue.main.async {
-            navigateToConversationalSearch = true
+            // Presentación sin la transición del sistema; el reveal circular la sustituye.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { navigateToConversationalSearch = true }
             // Resetear estado después de navegar
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 isPressing = false
