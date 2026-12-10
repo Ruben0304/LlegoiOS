@@ -67,7 +67,7 @@ struct CartPurchaseBar: View {
                     .frame(width: 44, height: 48)
                     .contentShape(Rectangle())
             }
-            .disabled(quantity <= 1 || isAdded)
+            .disabled(quantity <= 1)
             .accessibilityLabel("Reducir cantidad")
 
             Text(quantity, format: .number)
@@ -81,7 +81,6 @@ struct CartPurchaseBar: View {
                     .frame(width: 44, height: 48)
                     .contentShape(Rectangle())
             }
-            .disabled(isAdded)
             .accessibilityLabel("Aumentar cantidad")
         }
         .font(.subheadline.weight(.semibold))
@@ -91,7 +90,10 @@ struct CartPurchaseBar: View {
     }
 
     private func addButton(compact: Bool = false) -> some View {
-        Button(action: onAdd) {
+        Button {
+            guard isEnabled, !isAdded else { return }
+            onAdd()
+        } label: {
             Group {
                 if dynamicTypeSize.isAccessibilitySize {
                     VStack(alignment: .leading, spacing: 6) {
@@ -120,30 +122,36 @@ struct CartPurchaseBar: View {
             .frame(maxWidth: .infinity, minHeight: 48)
             .padding(.horizontal, 14)
             .foregroundStyle(.primary)
+            // El tinte del cristal no cambia durante la confirmación: cambiarlo reconstruye el vidrio
+            // y parpadea. El verde va en una capa aparte cuyo opacity sí se anima bien.
             .modifier(PurchaseGlassSurface(
-                tint: (isAdded ? Color.green : accent).opacity(isEnabled || isAdded ? 0.32 : 0.08),
+                tint: accent.opacity(isEnabled || isAdded ? 0.32 : 0.08),
                 reduceTransparency: reduceTransparency))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color.green.opacity(isAdded ? 0.32 : 0))
+                    .allowsHitTesting(false)
+            }
             .contentShape(RoundedRectangle(cornerRadius: 18))
         }
         .buttonStyle(.plain)
         .background(CartFlightFrameReader(onChange: onAddButtonFrameChange))
-        .disabled(!isEnabled || isAdded)
         .animation(.easeInOut(duration: 0.18), value: isAdded)
-        .animation(.easeInOut(duration: 0.18), value: isEnabled)
         .accessibilityLabel(isAdded ? "Añadido al carrito" : "Añadir al carrito")
         .accessibilityValue("\(quantity) unidades, \(total)")
     }
 
-    @ViewBuilder
+    /// Los textos ocultos reservan el ancho del más largo: si el botón cambiara de ancho al confirmar,
+    /// `ViewThatFits` elegiría otra disposición y reconstruiría todo el control (parpadeo).
     private func actionTitle(compact: Bool) -> some View {
-        if compact {
-            Label(isAdded ? "Listo" : "Añadir", systemImage: isAdded ? "checkmark" : "cart")
-                .fixedSize()
-        } else {
-            Label(isAdded ? "Añadido" : "Añadir", systemImage: isAdded ? "checkmark" : "cart")
+        let added = compact ? "Listo" : "Añadido"
+        return ZStack(alignment: .leading) {
+            Label("Añadir", systemImage: "cart").hidden()
+            Label(added, systemImage: "checkmark").hidden()
+            Label(isAdded ? added : "Añadir", systemImage: isAdded ? "checkmark" : "cart")
                 .contentTransition(.symbolEffect(.replace))
-                .fixedSize(horizontal: false, vertical: true)
         }
+        .fixedSize(horizontal: compact, vertical: true)
     }
 }
 
