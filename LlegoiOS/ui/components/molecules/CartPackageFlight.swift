@@ -207,6 +207,9 @@ private struct PackageFlightVisual: View, Animatable {
     var progress: CGFloat
     var trajectory: CartFlightTrajectory? = nil
 
+    // La estela se dibuja con trazos por tramo: pocos tramos bastan y cuestan menos por fotograma.
+    private static let tailSegments = 16
+
     var animatableData: CGFloat {
         get { progress }
         set { progress = newValue }
@@ -218,9 +221,9 @@ private struct PackageFlightVisual: View, Animatable {
             // bright leading edge stays attached throughout the flight.
             Canvas { context, _ in
                 let start = max(0, progress - 0.3)
-                for index in 0..<28 {
-                    let fraction = CGFloat(index + 1) / 28
-                    let from = start + (progress - start) * CGFloat(index) / 28
+                for index in 0..<Self.tailSegments {
+                    let fraction = CGFloat(index + 1) / CGFloat(Self.tailSegments)
+                    let from = start + (progress - start) * CGFloat(index) / CGFloat(Self.tailSegments)
                     let to = start + (progress - start) * fraction
                     var segment = Path()
                     segment.move(to: position(at: from))
@@ -237,7 +240,6 @@ private struct PackageFlightVisual: View, Animatable {
                         style: StrokeStyle(lineWidth: 0.5 + fraction, lineCap: .round))
                 }
             }
-            .shadow(color: accent.opacity(0.5), radius: 7)
 
             ForEach(0..<8) { index in
                 let lag = CGFloat(index + 1) * 0.032
@@ -246,7 +248,6 @@ private struct PackageFlightVisual: View, Animatable {
                 Image(systemName: index.isMultiple(of: 3) ? "sparkle" : "circle.fill")
                     .font(.system(size: index.isMultiple(of: 3) ? 10 : 4, weight: .semibold))
                     .foregroundStyle(index.isMultiple(of: 3) ? accent : accent.opacity(0.7))
-                    .shadow(color: accent.opacity(0.6), radius: 4)
                     .opacity(visibility * Double(1 - lag * 2.4))
                     .scaleEffect(0.8 + 0.2 * sin(progress * 25 + CGFloat(index)))
                     .position(x: point.x + side * (10 + CGFloat(index) * 2), y: point.y + 5)
@@ -262,10 +263,11 @@ private struct PackageFlightVisual: View, Animatable {
 
     private var productThumbnail: some View {
         ZStack {
+            // Un degradado radial imita el halo sin pasar por un desenfoque en cada fotograma.
             Circle()
-                .fill(accent.opacity(0.18))
-                .frame(width: 68, height: 68)
-                .blur(radius: 6)
+                .fill(RadialGradient(colors: [accent.opacity(0.28), accent.opacity(0)],
+                                     center: .center, startRadius: 20, endRadius: 40))
+                .frame(width: 80, height: 80)
             Group {
                 if let image = photo.cachedImage {
                     Image(uiImage: image).resizable().scaledToFill()
