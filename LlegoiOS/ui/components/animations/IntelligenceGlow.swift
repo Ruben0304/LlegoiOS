@@ -16,25 +16,23 @@ enum IntelligencePalette {
     static var loop: [Color] { colors + [colors[0]] }
 }
 
-/// Borde luminoso que recorre el contorno de la pantalla, con varias capas de desenfoque.
+/// Borde luminoso en el contorno de la pantalla. Es estático y se rasteriza una sola vez con
+/// `drawingGroup`: animar `intensity` solo cambia la opacidad de una textura, que es barato.
+/// (Girar el degradado o animar los desenfoques obliga a redibujar la pantalla entera en cada fotograma.)
 struct IntelligenceEdgeGlow: View {
     /// 0 apagado, 1 a plena intensidad.
     var intensity: CGFloat
     var cornerRadius: CGFloat = 54
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: intensity <= 0.001)) { timeline in
-            let angle = Angle.degrees(
-                (timeline.date.timeIntervalSinceReferenceDate * 80).truncatingRemainder(dividingBy: 360))
-            let gradient = AngularGradient(colors: IntelligencePalette.loop, center: .center, angle: angle)
-            ZStack {
-                layer(gradient, width: 3, blur: 0, opacity: 1)
-                layer(gradient, width: 8, blur: 6, opacity: 0.85)
-                layer(gradient, width: 18, blur: 16, opacity: 0.6)
-                layer(gradient, width: 34, blur: 30, opacity: 0.4)
-            }
-            .opacity(Double(min(1, max(0, intensity))))
+        let gradient = AngularGradient(colors: IntelligencePalette.loop, center: .center)
+        ZStack {
+            layer(gradient, width: 3, blur: 0, opacity: 1)
+            layer(gradient, width: 10, blur: 8, opacity: 0.8)
+            layer(gradient, width: 22, blur: 20, opacity: 0.5)
         }
+        .drawingGroup()
+        .opacity(Double(min(1, max(0, intensity))))
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -58,109 +56,90 @@ struct IntelligencePressEffect: View {
         ZStack {
             IntelligenceEdgeGlow(intensity: progress)
 
-            TimelineView(.animation) { timeline in
-                let angle = Angle.degrees(
-                    (timeline.date.timeIntervalSinceReferenceDate * 140).truncatingRemainder(dividingBy: 360))
-                let size = 60 + 300 * progress
-                ZStack {
-                    Circle()
-                        .fill(AngularGradient(colors: IntelligencePalette.loop, center: .center, angle: angle))
-                        .frame(width: size, height: size)
-                        .blur(radius: 34)
-                        .opacity(0.55 * Double(progress))
-                    Circle()
-                        .strokeBorder(
-                            AngularGradient(colors: IntelligencePalette.loop, center: .center, angle: -angle),
-                            lineWidth: 3 + 3 * progress)
-                        .frame(width: size * 0.55, height: size * 0.55)
-                        .blur(radius: 2)
-                        .opacity(Double(progress))
-                }
+            // Un degradado radial ya difuminado: crecer y aparecer son solo transformaciones.
+            Circle()
+                .fill(RadialGradient(
+                    colors: [
+                        IntelligencePalette.colors[1].opacity(0.9),
+                        IntelligencePalette.colors[0].opacity(0.6),
+                        IntelligencePalette.colors[2].opacity(0.3),
+                        .clear,
+                    ],
+                    center: .center, startRadius: 0, endRadius: 150))
+                .frame(width: 300, height: 300)
+                .scaleEffect(0.2 + 0.8 * progress)
+                .opacity(Double(progress))
                 .position(origin)
-            }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }
 
-/// Muestra su contenido con una expansión circular desde `origin` (coordenadas de pantalla): el frente de la
-/// onda lleva un anillo arcoíris y, al terminar, el borde de la pantalla se apaga poco a poco.
-/// Pensado para un `fullScreenCover` sin transición y con `presentationBackground(.clear)`:
-/// fuera del círculo se sigue viendo la pantalla de debajo.
+/// Apertura de la IA: una onda arcoíris sale desde `origin` (coordenadas de pantalla) hasta cubrirla, mientras
+/// el contenido se funde por debajo y el borde luminoso se apaga. Pensado para un `fullScreenCover` sin transición.
 struct IntelligenceReveal<Content: View>: View {
     let origin: CGPoint
     @ViewBuilder var content: Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var radius: CGFloat = 0
+    @State private var wave: CGFloat = 0
+    @State private var contentOpacity: Double = 0
     @State private var edge: CGFloat = 0
-    @State private var finished = false
 
     var body: some View {
-        GeometryReader { proxy in
-            let screen = proxy.size
-            let farthest = hypot(max(origin.x, screen.width - origin.x), max(origin.y, screen.height - origin.y))
-            let diameter = max(1, 2 * farthest * radius)
-
-            ZStack {
-                content
-                    .mask {
-                        // Sin máscara una vez abierto del todo: no tiene sentido seguir recortando.
-                        if finished {
-                            Rectangle()
-                        } else {
-                            Circle()
-                                .fill(.black)
-                                .frame(width: diameter, height: diameter)
-                                .blur(radius: 10)
-                                .position(origin)
-                                .frame(width: screen.width, height: screen.height)
-                        }
-                    }
-
-                if !finished {
-                    wavefront(diameter: diameter)
-                }
-                IntelligenceEdgeGlow(intensity: edge)
+        ZStack {
+            content.opacity(contentOpacity)
+            GeometryReader { proxy in
+                RainbowWave(progress: wave, origin: origin, screen: proxy.size)
             }
-            .frame(width: screen.width, height: screen.height)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            IntelligenceEdgeGlow(intensity: edge)
         }
-        .ignoresSafeArea()
         .onAppear(perform: play)
-    }
-
-    private func wavefront(diameter: CGFloat) -> some View {
-        TimelineView(.animation) { timeline in
-            let angle = Angle.degrees(
-                (timeline.date.timeIntervalSinceReferenceDate * 220).truncatingRemainder(dividingBy: 360))
-            let gradient = AngularGradient(colors: IntelligencePalette.loop, center: .center, angle: angle)
-            ZStack {
-                Circle().strokeBorder(gradient, lineWidth: 26).blur(radius: 22).opacity(0.75)
-                Circle().strokeBorder(gradient, lineWidth: 6).blur(radius: 3)
-            }
-            .frame(width: diameter, height: diameter)
-            .position(origin)
-            // El anillo se desvanece al llegar a los bordes.
-            .opacity(Double(max(0, 1 - pow(radius, 3))))
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     private func play() {
         guard !reduceMotion else {
-            radius = 1
-            finished = true
+            contentOpacity = 1
             return
         }
-        withAnimation(.easeInOut(duration: 0.85)) { radius = 1 }
-        withAnimation(.easeOut(duration: 0.35)) { edge = 1 }
+        withAnimation(.easeOut(duration: 0.95)) { wave = 1 }
+        withAnimation(.easeIn(duration: 0.4).delay(0.12)) { contentOpacity = 1 }
+        // Dos animaciones seguidas sobre el mismo valor: la segunda pisaría a la primera si fueran a la vez.
         Task {
-            try? await Task.sleep(for: .milliseconds(900))
-            finished = true
-            try? await Task.sleep(for: .milliseconds(250))
-            withAnimation(.easeInOut(duration: 1.4)) { edge = 0 }
+            withAnimation(.easeOut(duration: 0.3)) { edge = 1 }
+            try? await Task.sleep(for: .milliseconds(650))
+            withAnimation(.easeInOut(duration: 1.2)) { edge = 0 }
         }
+    }
+}
+
+/// Anillo arcoíris que se expande. Es un único degradado radial (sin desenfoques ni máscaras); `Animatable`
+/// hace que SwiftUI recalcule los radios en cada fotograma de la animación.
+private struct RainbowWave: View, Animatable {
+    var progress: CGFloat
+    let origin: CGPoint
+    let screen: CGSize
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let farthest = hypot(max(origin.x, screen.width - origin.x), max(origin.y, screen.height - origin.y))
+        let band: CGFloat = 220
+        let outer = (farthest + band) * progress
+        let center = UnitPoint(x: origin.x / max(1, screen.width), y: origin.y / max(1, screen.height))
+        let wave = IntelligencePalette.colors.map { $0.opacity(0.85) }
+        Rectangle()
+            .fill(RadialGradient(
+                colors: [.clear] + wave + [.clear],
+                center: center, startRadius: max(0, outer - band), endRadius: max(1, outer)))
+            // Al llegar a los bordes la onda se desvanece.
+            .opacity(Double(max(0, 1 - pow(progress, 4))))
     }
 }

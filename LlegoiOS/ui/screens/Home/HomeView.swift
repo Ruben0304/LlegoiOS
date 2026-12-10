@@ -390,13 +390,12 @@ struct HomeView: View {
             )
             
             .fullScreenCover(isPresented: $navigateToConversationalSearch) {
-                // Sin la subida de abajo: la IA se abre en círculo desde donde se pulsó.
+                // Sin la subida de abajo: una onda arcoíris sale desde donde se pulsó.
                 IntelligenceReveal(origin: pressLocation) {
                     NavigationStack {
                         ConversationalSearchView(categoryIndex: currentIndex)
                     }
                 }
-                .presentationBackground(.clear)
             }
             .fullScreenCover(isPresented: $showCart) {
                 CartView()
