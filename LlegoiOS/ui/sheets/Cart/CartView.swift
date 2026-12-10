@@ -29,6 +29,8 @@ enum Currency: String, CaseIterable {
 
 struct CartView: View {
     @Environment(\.colorScheme) private var colorScheme
+    // Observarlo vuelve a pintar el carrito si cambia la sección mientras está abierto.
+    @ObservedObject private var gradientManager = GradientStateManager.shared
     @Environment(\.dismiss) private var dismiss
     @StateObject private var viewModel = CartViewModel()
     @ObservedObject private var locationManager = UserLocationManager.shared
@@ -1392,7 +1394,7 @@ struct CartView: View {
             VStack(spacing: 24) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 38)
-                        .fill(Color.llegoAccent.opacity(0.3))
+                        .fill(CartStyle.accent.opacity(0.3))
                         .frame(width: 140, height: 150)
                         .rotationEffect(.degrees(-8))
                     Image(systemName: "bag")
@@ -1424,7 +1426,7 @@ struct CartView: View {
                         .foregroundStyle(.white)
                         .padding(.vertical, 17)
                         .frame(maxWidth: .infinity)
-                        .background(Color.llegoPrimary, in: RoundedRectangle(cornerRadius: 18))
+                        .background(CartStyle.primary(colorScheme), in: RoundedRectangle(cornerRadius: 18))
                 }
                 .buttonStyle(.plain)
                 Button("Ver mis pedidos", action: openMyOrdersFromCart)
@@ -1583,7 +1585,7 @@ struct CartView: View {
             .foregroundStyle(isSelected ? cartAccent : .secondary)
             .frame(maxWidth: .infinity, minHeight: 70)
             .padding(.vertical, 8)
-            .background(isSelected ? Color.llegoAccent.opacity(0.18) : CartStyle.inset(colorScheme), in: RoundedRectangle(cornerRadius: 16))
+            .background(isSelected ? CartStyle.accent.opacity(0.18) : CartStyle.inset(colorScheme), in: RoundedRectangle(cornerRadius: 16))
             .overlay {
                 RoundedRectangle(cornerRadius: 16)
                     .strokeBorder(isSelected ? cartAccent.opacity(0.45) : .clear, lineWidth: 1.5)
@@ -1828,7 +1830,7 @@ struct CartView: View {
                     .foregroundStyle(cartAccent)
             }
             .padding(16)
-            .background(Color.llegoAccent.opacity(colorScheme == .dark ? 0.08 : 0.18), in: RoundedRectangle(cornerRadius: 20))
+            .background(CartStyle.accent.opacity(colorScheme == .dark ? 0.10 : 0.16), in: RoundedRectangle(cornerRadius: 20))
         }
         .buttonStyle(.plain)
         .accessibilityHint("Opcional. Reduce el cargo de servicio después de ver la promoción")
@@ -1909,7 +1911,7 @@ struct CartView: View {
                     Capsule()
                         .fill(
                             isSelected
-                                ? Color.llegoPrimary
+                                ? CartStyle.primary(colorScheme)
                                 : CartStyle.inset(colorScheme)
                         )
                 )

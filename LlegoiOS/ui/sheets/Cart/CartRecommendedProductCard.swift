@@ -53,7 +53,7 @@ struct RecommendedProductCard: View {
                 }) {
                     Image(systemName: added ? "checkmark" : "plus")
                         .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(scheme == .dark ? Color.llegoPrimary : .white)
+                        .foregroundColor(CartStyle.onInk(scheme))
                         .frame(width: 44, height: 44)
                         .background(
                             Circle()

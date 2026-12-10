@@ -202,14 +202,14 @@ struct TransferSmsConfirmationView: View {
             // Info del total
             HStack {
                 Image(systemName: "banknote")
-                    .foregroundColor(.llegoAccent)
+                    .foregroundColor(gradientManager.currentAccentColor)
                 Text("Total: \(totalAmount)")
                     .scaledFont(size: 15, weight: .semibold, relativeTo: .subheadline)
                     .foregroundColor(gradientManager.currentAccentColor)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
-            .background(Color.llegoAccent.opacity(0.12))
+            .background(gradientManager.currentAccentColor.opacity(0.12))
             .clipShape(RoundedRectangle(cornerRadius: 12))
 
             // Opción manual si no aparece
