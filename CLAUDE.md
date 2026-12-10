@@ -4,7 +4,7 @@ Aplicación de delivery y e-commerce construida con SwiftUI que conecta usuarios
 
 ## 📋 Stack Tecnológico
 
-- **Framework**: SwiftUI (iOS 15+)
+- **Framework**: SwiftUI (iOS 18+)
 - **Lenguaje**: Swift 5.9+
 - **API Cliente**: Apollo iOS 2.4.0 (upstream, versión exacta) (GraphQL)
 - **Cache**: SQLite (ApolloSQLite)
