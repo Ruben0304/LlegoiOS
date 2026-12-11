@@ -390,8 +390,8 @@ struct HomeView: View {
             )
             
             .fullScreenCover(isPresented: $navigateToConversationalSearch) {
-                // Sin la subida de abajo: una onda arcoíris sale desde donde se pulsó.
-                IntelligenceReveal(origin: pressLocation) {
+                // Sin la subida de abajo: la IA se funde y el halo se enciende en el contorno.
+                IntelligenceReveal {
                     NavigationStack {
                         ConversationalSearchView(categoryIndex: currentIndex)
                     }
