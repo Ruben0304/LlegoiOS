@@ -22,6 +22,8 @@ enum IntelligencePalette {
 struct IntelligenceEdgeGlow: View {
     /// 0 apagado, 1 a plena intensidad.
     var intensity: CGFloat
+    /// Cuánto del contorno se ha dibujado: 0 nada, 1 todo. Empieza en el centro del borde inferior y sube por los dos lados.
+    var trim: CGFloat = 1
     var cornerRadius: CGFloat = 54
     @State private var shifted = false
 
@@ -32,6 +34,12 @@ struct IntelligenceEdgeGlow: View {
         }
         .opacity(Double(min(1, max(0, intensity))))
         .ignoresSafeArea()
+        // La textura se rasteriza entera una vez; esta máscara (un trazo sin desenfoque) solo descubre la parte ya "dibujada".
+        .mask {
+            BorderTrace(progress: trim, cornerRadius: cornerRadius)
+                .stroke(style: StrokeStyle(lineWidth: 170, lineCap: .round))
+                .ignoresSafeArea()
+        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .onAppear {
@@ -58,6 +66,34 @@ struct IntelligenceEdgeGlow: View {
     }
 }
 
+/// Recorrido del contorno desde el centro del borde inferior hacia arriba por ambos lados; con `progress` 1
+/// las dos mitades se encuentran en el centro del borde superior.
+private struct BorderTrace: Shape {
+    var progress: CGFloat
+    var cornerRadius: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var right = Path()
+        right.move(to: CGPoint(x: rect.midX, y: rect.maxY))
+        right.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.maxY),
+                     tangent2End: CGPoint(x: rect.maxX, y: rect.minY), radius: cornerRadius)
+        right.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
+                     tangent2End: CGPoint(x: rect.midX, y: rect.minY), radius: cornerRadius)
+        right.addLine(to: CGPoint(x: rect.midX, y: rect.minY))
+
+        let mirror = CGAffineTransform(translationX: rect.width, y: 0).scaledBy(x: -1, y: 1)
+        let t = min(1, max(0, progress))
+        var result = right.trimmedPath(from: 0, to: t)
+        result.addPath(right.applying(mirror).trimmedPath(from: 0, to: t))
+        return result
+    }
+}
+
 /// Lo que se ve mientras se mantiene pulsado: un halo arcoíris que crece bajo el dedo y el borde que se enciende.
 struct IntelligencePressEffect: View {
     /// 0...1, avance del mantenido.
@@ -66,7 +102,10 @@ struct IntelligencePressEffect: View {
 
     var body: some View {
         ZStack {
-            IntelligenceEdgeGlow(intensity: progress)
+            // El halo nace en el borde inferior y rodea la pantalla a medida que avanza el mantenido.
+            IntelligenceEdgeGlow(intensity: min(1, progress * 5), trim: progress)
+                // El mantenido avanza a saltos de 50 ms: interpolarlos hace el recorrido continuo.
+                .animation(.linear(duration: 0.06), value: progress)
 
             // Un degradado radial ya difuminado: crecer y aparecer son solo transformaciones.
             Circle()
@@ -88,19 +127,23 @@ struct IntelligencePressEffect: View {
     }
 }
 
-/// Apertura de la IA: el contenido se funde y el halo de Apple Intelligence se enciende en el contorno de la
-/// pantalla, fluye unos instantes y se apaga. Pensado para un `fullScreenCover` sin transición.
+/// Apertura de la IA: la pantalla surge desde abajo (fundido y un ligero crecimiento) con el halo ya completo
+/// alrededor, que fluye unos instantes y se apaga. Pensado para un `fullScreenCover` sin transición.
 struct IntelligenceReveal<Content: View>: View {
     @ViewBuilder var content: Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var contentOpacity: Double = 0
-    @State private var glow: CGFloat = 0
+    @State private var emerge: CGFloat = 0
+    /// Arranca encendido: el mantenido ya dejó el contorno completo y no debe haber un corte.
+    @State private var glow: CGFloat = 1
     @State private var showGlow = true
 
     var body: some View {
         ZStack {
-            content.opacity(contentOpacity)
+            content
+                .opacity(Double(emerge))
+                .scaleEffect(0.93 + 0.07 * emerge, anchor: .bottom)
+                .offset(y: (1 - emerge) * 50)
             if showGlow {
                 IntelligenceEdgeGlow(intensity: glow)
             }
@@ -110,15 +153,13 @@ struct IntelligenceReveal<Content: View>: View {
 
     private func play() {
         guard !reduceMotion else {
-            contentOpacity = 1
+            emerge = 1
             showGlow = false
             return
         }
-        withAnimation(.easeOut(duration: 0.4)) { contentOpacity = 1 }
-        // Encender y apagar son dos animaciones seguidas sobre el mismo valor: no pueden ir a la vez.
+        withAnimation(.easeOut(duration: 0.7)) { emerge = 1 }
         Task {
-            withAnimation(.easeOut(duration: 0.35)) { glow = 1 }
-            try? await Task.sleep(for: .milliseconds(1100))
+            try? await Task.sleep(for: .milliseconds(900))
             withAnimation(.easeInOut(duration: 1.4)) { glow = 0 }
             try? await Task.sleep(for: .milliseconds(1500))
             showGlow = false
