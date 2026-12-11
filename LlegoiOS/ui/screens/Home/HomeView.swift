@@ -361,9 +361,9 @@ struct HomeView: View {
                     
                     // Spiral Animation Overlay - Posicionada donde se toca
                     if isPressing {
-                        // La marea del color de la sección sube desde abajo con el mantenido.
-                        LlegoTidePressEffect(progress: pressProgress, origin: pressLocation,
-                                             accent: gradientManager.currentAccentColor)
+                        // La carga del "fuuum": estelas hacia el dedo sobre un túnel del color de la sección.
+                        LlegoWhooshCharge(progress: pressProgress, origin: pressLocation,
+                                          accent: gradientManager.currentAccentColor)
                             .transition(.opacity)
                             .zIndex(100)
                     }
@@ -391,8 +391,8 @@ struct HomeView: View {
             )
             
             .fullScreenCover(isPresented: $navigateToConversationalSearch) {
-                // Sin la subida de abajo: la marea baja y va descubriendo la IA.
-                LlegoTideReveal(accent: gradientManager.currentAccentColor) {
+                // Sin la subida de abajo: la IA surge pequeña desde el dedo y acelera hasta llenar la pantalla.
+                LlegoWhooshReveal(origin: pressLocation, accent: gradientManager.currentAccentColor) {
                     NavigationStack {
                         ConversationalSearchView(categoryIndex: currentIndex)
                     }
