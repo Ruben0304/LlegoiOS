@@ -361,8 +361,9 @@ struct HomeView: View {
                     
                     // Spiral Animation Overlay - Posicionada donde se toca
                     if isPressing {
-                        // Halo arcoíris bajo el dedo y borde luminoso que se enciende con el mantenido.
-                        IntelligencePressEffect(progress: pressProgress, origin: pressLocation)
+                        // La marea del color de la sección sube desde abajo con el mantenido.
+                        LlegoTidePressEffect(progress: pressProgress, origin: pressLocation,
+                                             accent: gradientManager.currentAccentColor)
                             .transition(.opacity)
                             .zIndex(100)
                     }
@@ -390,8 +391,8 @@ struct HomeView: View {
             )
             
             .fullScreenCover(isPresented: $navigateToConversationalSearch) {
-                // Sin la subida de abajo: la IA se funde y el halo se enciende en el contorno.
-                IntelligenceReveal {
+                // Sin la subida de abajo: la marea baja y va descubriendo la IA.
+                LlegoTideReveal(accent: gradientManager.currentAccentColor) {
                     NavigationStack {
                         ConversationalSearchView(categoryIndex: currentIndex)
                     }
