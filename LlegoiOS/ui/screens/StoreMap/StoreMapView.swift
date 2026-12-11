@@ -223,14 +223,17 @@ struct StoreMapView: View {
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
             .first(where: \.isKeyWindow)?.safeAreaInsets.top ?? 47
+        // Curva suave desde arriba (sin tramo casi opaco, que se vería como una banda o un margen).
         return LinearGradient(
             stops: [
-                .init(color: tone.opacity(0.95), location: 0),
-                .init(color: tone.opacity(0.8), location: 0.5),
+                .init(color: tone.opacity(0.62), location: 0),
+                .init(color: tone.opacity(0.46), location: 0.3),
+                .init(color: tone.opacity(0.22), location: 0.62),
+                .init(color: tone.opacity(0.07), location: 0.85),
                 .init(color: tone.opacity(0), location: 1),
             ],
             startPoint: .top, endPoint: .bottom)
-            .frame(height: statusBar + 44 + 40)
+            .frame(height: statusBar + 44 + 28)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
