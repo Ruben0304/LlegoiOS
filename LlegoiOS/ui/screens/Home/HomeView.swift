@@ -361,9 +361,8 @@ struct HomeView: View {
                     
                     // Spiral Animation Overlay - Posicionada donde se toca
                     if isPressing {
-                        // La carga del "fuuum": estelas hacia el dedo sobre un túnel del color de la sección.
-                        LlegoWhooshCharge(progress: pressProgress, origin: pressLocation,
-                                          accent: gradientManager.currentAccentColor)
+                        SpiralAnimationView(progress: pressProgress)
+                            .position(pressLocation) // Colocar exactamente donde se presiona
                             .transition(.opacity)
                             .zIndex(100)
                     }
@@ -391,11 +390,8 @@ struct HomeView: View {
             )
             
             .fullScreenCover(isPresented: $navigateToConversationalSearch) {
-                // Sin la subida de abajo: la IA surge pequeña desde el dedo y acelera hasta llenar la pantalla.
-                LlegoWhooshReveal(origin: pressLocation, accent: gradientManager.currentAccentColor) {
-                    NavigationStack {
-                        ConversationalSearchView(categoryIndex: currentIndex)
-                    }
+                NavigationStack {
+                    ConversationalSearchView(categoryIndex: currentIndex)
                 }
             }
             .fullScreenCover(isPresented: $showCart) {
@@ -697,10 +693,7 @@ struct HomeView: View {
         
         // Navegar a ConversationalSearchView
         DispatchQueue.main.async {
-            // Presentación sin la transición del sistema; el reveal circular la sustituye.
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { navigateToConversationalSearch = true }
+            navigateToConversationalSearch = true
             // Resetear estado después de navegar
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 isPressing = false
