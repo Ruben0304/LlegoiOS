@@ -18,6 +18,7 @@ struct StoreMapView: View {
     @State private var pendingDestination: StoreMapDestination? = nil
     @State private var selectedStoreGradient: ExtractedGradient? = nil
     @State private var displayMode: StoreMapDisplayMode = .map
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var mapRegion = MKCoordinateRegion(
         center: CLLocationCoordinate2D(latitude: 23.1345, longitude: -82.3589),
@@ -40,10 +41,17 @@ struct StoreMapView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("Tiendas")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
+                // Título grande a la izquierda, igual que en Explorar (aquí no se encoge: el mapa no scrollea).
+                if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .navigationBarLeading) { storesTitle }
+                        .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .navigationBarLeading) { storesTitle }
+                }
+
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         Button {
@@ -194,6 +202,37 @@ struct StoreMapView: View {
             }
         }
         .ignoresSafeArea()
+        // Desvanecimiento bajo la barra: el título se lee sobre el mapa sin una banda translúcida.
+        .overlay(alignment: .top) { topFade }
+    }
+
+    private var storesTitle: some View {
+        Text("Tiendas")
+            .font(.system(size: 22, weight: .semibold))
+            .foregroundColor(Color.adaptiveOnBackground(colorScheme))
+            .fixedSize()
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// Degradado del color del fondo que cubre la barra de estado y la de navegación y se desvanece hacia abajo.
+    /// Es un degradado estático (sin blur): el mapa se mueve debajo y un desenfoque se recalcularía en cada fotograma.
+    private var topFade: some View {
+        let palette = gradientManager.getCurrentGradientPalette()
+        let tone = Color(.systemBackground).mix(with: palette.veryLight, by: 0.4)
+        let statusBar = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)?.safeAreaInsets.top ?? 47
+        return LinearGradient(
+            stops: [
+                .init(color: tone.opacity(0.95), location: 0),
+                .init(color: tone.opacity(0.8), location: 0.5),
+                .init(color: tone.opacity(0), location: 1),
+            ],
+            startPoint: .top, endPoint: .bottom)
+            .frame(height: statusBar + 44 + 40)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private var listContent: some View {
@@ -247,6 +286,8 @@ struct StoreMapView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 24)
                 }
+                // Mismo borde suave que Explorar: el contenido se desvanece bajo la barra sin una línea.
+                .modifier(SoftTopScrollEdge())
             }
         }
     }
