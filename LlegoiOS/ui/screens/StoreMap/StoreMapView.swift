@@ -43,6 +43,10 @@ struct StoreMapView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
+            // En el mapa, el borde de scroll del sistema pinta una banda lisa con una línea bajo la barra:
+            // se quita y manda el degradado propio. En el listado se mantiene (estilo suave).
+            .modifier(MapTopEdgeModifier(hidden: displayMode == .map))
             .toolbar {
                 // Título grande a la izquierda, igual que en Explorar (aquí no se encoge: el mapa no scrollea).
                 if #available(iOS 26.0, *) {
@@ -557,4 +561,16 @@ private struct GlassProminentButtonModifier: ViewModifier {
 
 #Preview {
     StoreMapView()
+}
+
+private struct MapTopEdgeModifier: ViewModifier {
+    let hidden: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectHidden(hidden, for: .top)
+        } else {
+            content
+        }
+    }
 }
