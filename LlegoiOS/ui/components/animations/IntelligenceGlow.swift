@@ -2,14 +2,15 @@ import SwiftUI
 
 /// Colores del brillo estilo Apple Intelligence: violeta, rosa, azul, rojo y naranja en un ciclo continuo.
 enum IntelligencePalette {
+    // Más saturados que los pasteles de Apple: sobre un fondo claro, los pasteles casi no se ven.
     static let colors: [Color] = [
-        Color(red: 0.74, green: 0.51, blue: 0.95),  // violeta
-        Color(red: 0.96, green: 0.73, blue: 0.92),  // rosa
-        Color(red: 0.55, green: 0.60, blue: 1.00),  // azul
-        Color(red: 0.67, green: 0.43, blue: 0.93),  // lila
-        Color(red: 1.00, green: 0.40, blue: 0.47),  // rojo
-        Color(red: 1.00, green: 0.73, blue: 0.44),  // naranja
-        Color(red: 0.78, green: 0.53, blue: 1.00),  // violeta claro
+        Color(red: 0.62, green: 0.35, blue: 1.00),  // violeta
+        Color(red: 1.00, green: 0.45, blue: 0.80),  // rosa
+        Color(red: 0.30, green: 0.50, blue: 1.00),  // azul
+        Color(red: 0.55, green: 0.30, blue: 0.95),  // lila
+        Color(red: 1.00, green: 0.30, blue: 0.40),  // rojo
+        Color(red: 1.00, green: 0.62, blue: 0.25),  // naranja
+        Color(red: 0.70, green: 0.40, blue: 1.00),  // violeta claro
     ]
 
     /// Cierra el ciclo para que el degradado angular no tenga costura.
@@ -50,10 +51,10 @@ struct IntelligenceEdgeGlow: View {
     private func glow(angle: Double) -> some View {
         let gradient = AngularGradient(colors: IntelligencePalette.loop, center: .center, angle: .degrees(angle))
         return ZStack {
-            layer(gradient, width: 3, blur: 0, opacity: 1)
-            layer(gradient, width: 10, blur: 8, opacity: 0.85)
-            layer(gradient, width: 24, blur: 20, opacity: 0.6)
-            layer(gradient, width: 46, blur: 40, opacity: 0.35)
+            layer(gradient, width: 4, blur: 0, opacity: 1)
+            layer(gradient, width: 9, blur: 6, opacity: 0.95)
+            layer(gradient, width: 16, blur: 14, opacity: 0.65)
+            layer(gradient, width: 26, blur: 22, opacity: 0.35)
         }
         .drawingGroup()
     }
@@ -102,6 +103,11 @@ struct IntelligencePressEffect: View {
 
     var body: some View {
         ZStack {
+            // Inicio se lava hacia el color de fondo al final del mantenido: el cover opaco de la IA llega sin corte.
+            Color(.systemBackground)
+                .ignoresSafeArea()
+                .opacity(Double(max(0, (progress - 0.7) / 0.3)))
+
             // El halo nace en el borde inferior y rodea la pantalla a medida que avanza el mantenido.
             IntelligenceEdgeGlow(intensity: min(1, progress * 5), trim: progress)
                 // El mantenido avanza a saltos de 50 ms: interpolarlos hace el recorrido continuo.
