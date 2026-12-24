@@ -7,16 +7,13 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1C0DE012FDC00000000A001 /* LlegoSharedLibrary in Frameworks */ = {isa = PBXBuildFile; productRef = A1C0DE012FDC00000000A002 /* LlegoSharedLibrary */; };
 		45832FA02FC4C01E00031013 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 45832F9F2FC4C01E00031013 /* PrivacyInfo.xcprivacy */; };
 		87348EA92EE9E4C20055BC0C /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 87348EA82EE9E4C20055BC0C /* GoogleSignIn */; };
 		87348EAB2EE9E4C20055BC0C /* GoogleSignInSwift in Frameworks */ = {isa = PBXBuildFile; productRef = 87348EAA2EE9E4C20055BC0C /* GoogleSignInSwift */; };
 		879D684B2EB004D60045F86E /* Stripe in Frameworks */ = {isa = PBXBuildFile; productRef = 879D684A2EB004D60045F86E /* Stripe */; };
 		879D684D2EB004D60045F86E /* StripePaymentSheet in Frameworks */ = {isa = PBXBuildFile; productRef = 879D684C2EB004D60045F86E /* StripePaymentSheet */; };
 		87B147A62E9346C400A515EF /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 87B147A52E9346C400A515EF /* AppIcon.icon */; };
-		87CB52972E90242F00618C59 /* Apollo in Frameworks */ = {isa = PBXBuildFile; productRef = 87CB52962E90242F00618C59 /* Apollo */; };
-		87CB52992E90242F00618C59 /* ApolloAPI in Frameworks */ = {isa = PBXBuildFile; productRef = 87CB52982E90242F00618C59 /* ApolloAPI */; };
-		87CB529B2E90242F00618C59 /* ApolloSQLite in Frameworks */ = {isa = PBXBuildFile; productRef = 87CB529A2E90242F00618C59 /* ApolloSQLite */; };
-		87CB529D2E90242F00618C59 /* ApolloWebSocket in Frameworks */ = {isa = PBXBuildFile; productRef = 87CB529C2E90242F00618C59 /* ApolloWebSocket */; };
 		87D766B02E91C0B5003D2461 /* Lottie in Frameworks */ = {isa = PBXBuildFile; productRef = 87D766AF2E91C0B5003D2461 /* Lottie */; };
 		D304E2C92F386705002BB7C4 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D304E2C82F386705002BB7C4 /* WidgetKit.framework */; };
 		D304E2CB2F386705002BB7C4 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D304E2CA2F386705002BB7C4 /* SwiftUI.framework */; };
@@ -132,14 +129,11 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1C0DE012FDC00000000A001 /* LlegoSharedLibrary in Frameworks */,
 				87348EAB2EE9E4C20055BC0C /* GoogleSignInSwift in Frameworks */,
 				87D766B02E91C0B5003D2461 /* Lottie in Frameworks */,
 				87348EA92EE9E4C20055BC0C /* GoogleSignIn in Frameworks */,
-				87CB52992E90242F00618C59 /* ApolloAPI in Frameworks */,
-				87CB529D2E90242F00618C59 /* ApolloWebSocket in Frameworks */,
-				87CB52972E90242F00618C59 /* Apollo in Frameworks */,
 				879D684D2EB004D60045F86E /* StripePaymentSheet in Frameworks */,
-				87CB529B2E90242F00618C59 /* ApolloSQLite in Frameworks */,
 				879D684B2EB004D60045F86E /* Stripe in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -235,10 +229,7 @@
 			);
 			name = LlegoiOS;
 			packageProductDependencies = (
-				87CB52962E90242F00618C59 /* Apollo */,
-				87CB52982E90242F00618C59 /* ApolloAPI */,
-				87CB529A2E90242F00618C59 /* ApolloSQLite */,
-				87CB529C2E90242F00618C59 /* ApolloWebSocket */,
+				A1C0DE012FDC00000000A002 /* LlegoSharedLibrary */,
 				87D766AF2E91C0B5003D2461 /* Lottie */,
 				879D684A2EB004D60045F86E /* Stripe */,
 				879D684C2EB004D60045F86E /* StripePaymentSheet */,
@@ -303,7 +294,7 @@
 			mainGroup = 87F968C42E8F622A00EC1A7C;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				87CB52942E90242F00618C59 /* XCRemoteSwiftPackageReference "apollo-ios" */,
+				A1C0DE012FDC00000000A003 /* XCLocalSwiftPackageReference "../LlegoShared/shared/SwiftPackage/Current" */,
 				87D766AE2E91C0B5003D2461 /* XCRemoteSwiftPackageReference "lottie-ios" */,
 				879D68492EB004D60045F86E /* XCRemoteSwiftPackageReference "stripe-ios-spm" */,
 				87348EA72EE9E4C20055BC0C /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
@@ -392,7 +383,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 3978UBKA75;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -416,7 +407,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 3978UBKA75;
 				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				MARKETING_VERSION = 1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
@@ -579,7 +570,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
-				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -627,7 +618,7 @@
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
-				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -661,7 +652,7 @@
 				INFOPLIST_FILE = LlegoWidgetExtension/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = LlegoWidgetExtension;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -693,7 +684,7 @@
 				INFOPLIST_FILE = LlegoWidgetExtension/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = LlegoWidgetExtension;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
-				IPHONEOS_DEPLOYMENT_TARGET = 17.6;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -754,6 +745,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		A1C0DE012FDC00000000A003 /* XCLocalSwiftPackageReference "../LlegoShared/shared/SwiftPackage/Current" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../LlegoShared/shared/SwiftPackage/Current;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		87348EA72EE9E4C20055BC0C /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -771,14 +769,6 @@
 				minimumVersion = 24.24.4;
 			};
 		};
-		87CB52942E90242F00618C59 /* XCRemoteSwiftPackageReference "apollo-ios" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/apollographql/apollo-ios.git";
-			requirement = {
-				kind = exactVersion;
-				version = 2.4.0;
-			};
-		};
 		87D766AE2E91C0B5003D2461 /* XCRemoteSwiftPackageReference "lottie-ios" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/airbnb/lottie-ios.git";
@@ -790,6 +780,10 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		A1C0DE012FDC00000000A002 /* LlegoSharedLibrary */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = LlegoSharedLibrary;
+		};
 		87348EA82EE9E4C20055BC0C /* GoogleSignIn */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 87348EA72EE9E4C20055BC0C /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
@@ -809,26 +803,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 879D68492EB004D60045F86E /* XCRemoteSwiftPackageReference "stripe-ios-spm" */;
 			productName = StripePaymentSheet;
-		};
-		87CB52962E90242F00618C59 /* Apollo */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 87CB52942E90242F00618C59 /* XCRemoteSwiftPackageReference "apollo-ios" */;
-			productName = Apollo;
-		};
-		87CB52982E90242F00618C59 /* ApolloAPI */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 87CB52942E90242F00618C59 /* XCRemoteSwiftPackageReference "apollo-ios" */;
-			productName = ApolloAPI;
-		};
-		87CB529A2E90242F00618C59 /* ApolloSQLite */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 87CB52942E90242F00618C59 /* XCRemoteSwiftPackageReference "apollo-ios" */;
-			productName = ApolloSQLite;
-		};
-		87CB529C2E90242F00618C59 /* ApolloWebSocket */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 87CB52942E90242F00618C59 /* XCRemoteSwiftPackageReference "apollo-ios" */;
-			productName = ApolloWebSocket;
 		};
 		87D766AF2E91C0B5003D2461 /* Lottie */ = {
 			isa = XCSwiftPackageProductDependency;

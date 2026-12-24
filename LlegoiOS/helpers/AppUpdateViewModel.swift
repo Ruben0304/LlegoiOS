@@ -1,6 +1,8 @@
-import Foundation
-import SwiftUI
 import Combine
+import ExportedKotlinPackages
+import Foundation
+import LlegoShared
+import SwiftUI
 
 enum UpdateType {
     case none
@@ -36,41 +38,27 @@ class AppUpdateViewModel: ObservableObject {
                 let config = try await repository.fetchAppConfig()
                 self.appConfig = config
 
-                // Verificar mantenimiento primero
-                if config.maintenanceEnabled {
+                // La decisión (y la comparación de versiones) es la misma que en Android: LlegoShared.
+                let action = ExportedKotlinPackages.cu.llego.shared.account.AppUpdatePolicy.shared.resolve(
+                    maintenanceEnabled: config.maintenanceEnabled,
+                    installedVersion: getCurrentAppVersion(),
+                    minVersion: config.minVersion,
+                    currentVersion: config.currentVersion,
+                    optionalDismissed: !force && hasUserDismissedUpdate(version: config.currentVersion)
+                )
+                switch action {
+                case .maintenance:
                     updateType = .maintenance
                     showUpdateAlert = true
-                    return
-                }
-
-                let currentVersion = getCurrentAppVersion()
-                let minVersion = config.minVersion
-                let latestVersion = config.currentVersion
-
-                print("📱 Versión actual: \(currentVersion)")
-                print("📱 Versión mínima: \(minVersion)")
-                print("📱 Versión disponible: \(latestVersion)")
-
-                // Verificar si es necesario actualizar
-                if compareVersions(currentVersion, minVersion) == .orderedAscending {
-                    // Versión instalada < versión mínima = ACTUALIZACIÓN OBLIGATORIA.
+                case .requiredUpdate:
                     // La pantalla es bloqueante y no se puede descartar (ver `canDismiss`).
                     updateType = .required
                     showUpdateAlert = true
-                    print("⚠️ Actualización OBLIGATORIA requerida")
-                } else if compareVersions(currentVersion, latestVersion) == .orderedAscending {
-                    // Versión instalada < versión disponible = actualización opcional
-                    // Solo mostrar si no la han descartado antes
-                    if force || !hasUserDismissedUpdate(version: latestVersion) {
-                        updateType = .optional
-                        showUpdateAlert = true
-                        print("ℹ️ Actualización opcional disponible")
-                    } else {
-                        clearAlert()
-                    }
-                } else {
+                case .optionalUpdate:
+                    updateType = .optional
+                    showUpdateAlert = true
+                default:
                     clearAlert()
-                    print("✅ App está actualizada")
                 }
             } catch {
                 print("❌ Error al verificar actualizaciones: \(error.localizedDescription)")
@@ -140,13 +128,8 @@ class AppUpdateViewModel: ObservableObject {
         showUpdateAlert = false
     }
 
-    // MARK: - Version Comparison
     private func getCurrentAppVersion() -> String {
         return Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
-    }
-
-    private func compareVersions(_ version1: String, _ version2: String) -> ComparisonResult {
-        return version1.compare(version2, options: .numeric)
     }
 
     // MARK: - User Defaults

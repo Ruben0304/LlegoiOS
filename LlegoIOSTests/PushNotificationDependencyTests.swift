@@ -75,18 +75,6 @@ final class PushNotificationDependencyTests: XCTestCase {
         XCTAssertEqual(registrar.calls.count, 1)
     }
 
-    func test_registerDeviceTokenMutationContainsTokenPlatformAndJWT() {
-        let mutation = ApolloDeviceTokenRegistrar.makeMutation(token: "f00d", jwt: "customer-jwt")
-
-        XCTAssertEqual(LlegoAPI.RegisterDeviceTokenMutation.operationName, "RegisterDeviceToken")
-        XCTAssertEqual(mutation.input.token, "f00d")
-        if case .some(let jwt) = mutation.jwt {
-            XCTAssertEqual(jwt, "customer-jwt")
-        } else {
-            XCTFail("La mutation debe enviar el JWT del cliente")
-        }
-    }
-
     func test_clientPushTypesRouteAndBusinessOrMalformedPayloadsDoNot() {
         let manager = makeManager(center: FakeNotificationCenter(status: .denied, granted: false)) {}
         for type in ["order_status_update", "payment_confirmed_by_business"] {

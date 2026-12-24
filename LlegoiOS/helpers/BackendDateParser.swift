@@ -1,33 +1,13 @@
+import ExportedKotlinPackages
 import Foundation
+import LlegoShared
 
-/// Parsea el scalar `DateTime` del backend (`isoformat` de Python).
-///
-/// Puede venir con zona (`Z` u offset `±hh:mm`) o naive, sin zona: en ese caso el
-/// backend guarda UTC, así que se interpreta como UTC. La fracción de segundo puede
-/// tener 3 o 6 dígitos (milisegundos o microsegundos).
+/// Parsea el scalar `DateTime` del backend. La lógica vive en LlegoShared (`BackendDateParser`).
 enum BackendDateParser {
     static func parse(_ raw: String?) -> Date? {
-        guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty
-        else { return nil }
-
-        // Con zona horaria.
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = iso.date(from: value) { return date }
-        iso.formatOptions = [.withInternetDateTime]
-        if let date = iso.date(from: value) { return date }
-
-        // Naive (UTC): con 6, 3 o sin decimales.
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        for format in [
-            "yyyy-MM-dd'T'HH:mm:ss.SSSSSS", "yyyy-MM-dd'T'HH:mm:ss.SSS", "yyyy-MM-dd'T'HH:mm:ss",
-        ] {
-            formatter.dateFormat = format
-            if let date = formatter.date(from: value) { return date }
-        }
-        return nil
+        ExportedKotlinPackages.cu.llego.shared.core.BackendDateParser.shared
+            .parseMillis(raw: raw)
+            .map { Date(timeIntervalSince1970: Double($0) / 1000) }
     }
 }
 

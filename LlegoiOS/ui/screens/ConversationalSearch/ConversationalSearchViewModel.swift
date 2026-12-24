@@ -44,26 +44,41 @@ class ConversationalSearchViewModel: ObservableObject {
             }
     }
     private var streamedChunkCount = 0
+    private var lastUserText: String?
 
-    func sendMessage(_ text: String) {
-        print("\n╔═══════════════════════════════════════════════════╗")
-        print("║  [VIEWMODEL] sendMessage iniciado                 ║")
-        print("╚═══════════════════════════════════════════════════╝")
+    var isGenerating: Bool {
+        if case .loading = state { return true }
+        return false
+    }
+
+    /// Corta la respuesta en curso. Cancelar no llama al completion del repositorio, así que se limpia aquí.
+    func stopGenerating() {
+        repository.cancelActiveRequest()
+        isTyping = false
+        loadingProductsMessageId = nil
+        state = .idle
+        removeStreamingAssistantMessageIfNeeded(onlyIfEmpty: true)
+        activeStreamingAssistantMessageId = nil
+    }
+
+    func retryLastMessage() {
+        guard let text = lastUserText, !isGenerating else { return }
+        messages.removeAll { $0.isRetryable }
+        sendMessage(text, appendUserMessage: false)
+    }
+
+    func sendMessage(_ text: String, appendUserMessage: Bool = true) {
         Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.llego", category: "Chat").debug("Mensaje: \(text, privacy: .private)")
+        lastUserText = text
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
-        // Agregar mensaje del usuario
-        let userMessage = ConversationalChatMessage(
-            text: text,
-            isFromUser: true,
-            timestamp: Date()
-        )
-        messages.append(userMessage)
-        print("✅ [VIEWMODEL] Mensaje del usuario agregado a la lista")
+        if appendUserMessage {
+            messages.append(ConversationalChatMessage(text: text, isFromUser: true, timestamp: Date()))
+        }
 
         // Mostrar indicador de escritura
         isTyping = true
         state = .loading
-        print("⏳ [VIEWMODEL] Estado cambiado a LOADING\n")
 
         // Enviar según proveedor seleccionado
         activeStreamingAssistantMessageId = nil
@@ -84,7 +99,8 @@ class ConversationalSearchViewModel: ObservableObject {
                     break
                 case .partialText(let text):
                     self.streamedChunkCount += 1
-                    print("🟢 [STREAM] chunk #\(self.streamedChunkCount) (\(text.count) chars acumulados)")
+                    // Un toque suave cuando empieza a llegar la respuesta.
+                    if self.streamedChunkCount == 1 { UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6) }
                     self.isTyping = false
                     self.updateStreamingAssistantMessageText(text)
                 case .loadingProducts:
@@ -98,59 +114,18 @@ class ConversationalSearchViewModel: ObservableObject {
             guard let self = self else { return }
 
             Task { @MainActor in
-                print("\n╔═══════════════════════════════════════════════════╗")
-                print("║  [VIEWMODEL] Respuesta del Repository recibida    ║")
-                print("╚═══════════════════════════════════════════════════╝")
 
                 self.isTyping = false
                 self.loadingProductsMessageId = nil
 
                 switch result {
                 case .success(let chatData):
-                    if self.streamedChunkCount > 0 {
-                        print("🟢 [STREAM] Respuesta vino en STREAMING — \(self.streamedChunkCount) chunks por WebSocket")
-                    } else {
-                        print("🔴 [STREAM] Respuesta vino DE GOLPE — 0 chunks (fallback HTTP no-streaming, el WebSocket falló)")
-                    }
-                    print("✅ [VIEWMODEL] SUCCESS - Procesando respuesta")
-                    print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-                    print("📋 [VIEWMODEL] Datos recibidos:")
-                    print("  ├─ Response Type: \(chatData.responseType)")
                     Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.llego", category: "Chat").debug("Respuesta: \(chatData.aiText, privacy: .private)")
-                    print("  ├─ Confidence: \(chatData.confidence)")
-                    print("  ├─ Products: \(chatData.productEntities.count)")
-                    if !chatData.productEntities.isEmpty {
-                        print("  ├─ Productos:")
-                        chatData.productEntities.enumerated().forEach { index, product in
-                            print(
-                                "  │  \(index + 1). \(product.name) - \(product.currency) $\(product.price)"
-                            )
-                            print("  │     └─ Imagen: \(product.imageUrl)")
-                        }
-                    }
-                    print("  ├─ Branches: \(chatData.branchEntities.count)")
-                    if !chatData.branchEntities.isEmpty {
-                        print("  ├─ Tiendas:")
-                        chatData.branchEntities.enumerated().forEach { index, branch in
-                            print("  │  \(index + 1). \(branch.name)")
-                            print("  │     └─ Avatar: \(branch.avatarUrl ?? "N/A")")
-                        }
-                    }
-                    print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-
                     self.finalizeAssistantMessage(with: chatData)
                     self.state = .success
 
-                    print("✅ [VIEWMODEL] Mensaje del asistente finalizado")
-                    print("✅ [VIEWMODEL] Estado cambiado a SUCCESS")
-                    print("📊 [VIEWMODEL] Total mensajes: \(self.messages.count)\n")
 
                 case .failure(let error):
-                    print("❌ [VIEWMODEL] FAILURE - Error recibido")
-                    print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-                    print("📛 [VIEWMODEL] Error: \(error.localizedDescription)")
-                    print("🔍 [VIEWMODEL] Error completo: \(error)")
-                    print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 
                     if let backendError = error as? AIChatBackendError {
                         self.errorMessage = backendError.fallbackMessage
@@ -159,8 +134,6 @@ class ConversationalSearchViewModel: ObservableObject {
                         let assistantErrorMessage = self.makeAssistantErrorMessage(
                             from: backendError)
                         self.messages.append(assistantErrorMessage)
-                        print(
-                            "⚠️ [VIEWMODEL] Error tipado por código: \(backendError.code.rawValue)")
                         return
                     }
 
@@ -174,12 +147,11 @@ class ConversationalSearchViewModel: ObservableObject {
                     let errorMessage = ConversationalChatMessage(
                         text: fallbackText,
                         isFromUser: false,
-                        timestamp: Date()
+                        timestamp: Date(),
+                        isRetryable: true
                     )
                     self.messages.append(errorMessage)
 
-                    print("⚠️ [VIEWMODEL] Mensaje de error agregado a la UI")
-                    print("📊 [VIEWMODEL] Total mensajes: \(self.messages.count)\n")
                 }
             }
         }
@@ -260,17 +232,14 @@ class ConversationalSearchViewModel: ObservableObject {
         self.activeStreamingAssistantMessageId = nil
     }
 
-    private func removeStreamingAssistantMessageIfNeeded() {
+    /// Con `onlyIfEmpty` conserva lo que ya llegó de la respuesta (al parar a medias) y solo borra un mensaje vacío.
+    private func removeStreamingAssistantMessageIfNeeded(onlyIfEmpty: Bool = false) {
         guard let activeStreamingAssistantMessageId else { return }
-        messages.removeAll { $0.id == activeStreamingAssistantMessageId }
+        messages.removeAll { $0.id == activeStreamingAssistantMessageId && (!onlyIfEmpty || $0.text.isEmpty) }
         self.activeStreamingAssistantMessageId = nil
     }
 
     func sendWelcomeMessage(mode: SearchMode) {
-        print("\n╔═══════════════════════════════════════════════════╗")
-        print("║  [VIEWMODEL] sendWelcomeMessage                   ║")
-        print("╚═══════════════════════════════════════════════════╝")
-        print("🎯 [VIEWMODEL] Modo: \(mode.title)")
 
         let welcomeText: String
         switch mode {
@@ -280,7 +249,6 @@ class ConversationalSearchViewModel: ObservableObject {
             welcomeText = "Modo compra activado. Dime qué quieres comprar y te ayudo."
         }
 
-        print("💬 [VIEWMODEL] Texto de bienvenida: \"\(welcomeText)\"")
 
         let welcomeMessage = ConversationalChatMessage(
             text: welcomeText,
@@ -289,8 +257,6 @@ class ConversationalSearchViewModel: ObservableObject {
         )
         messages.append(welcomeMessage)
 
-        print("✅ [VIEWMODEL] Mensaje de bienvenida agregado")
-        print("📊 [VIEWMODEL] Total mensajes: \(messages.count)\n")
     }
 
     private func makeAssistantErrorMessage(from backendError: AIChatBackendError)

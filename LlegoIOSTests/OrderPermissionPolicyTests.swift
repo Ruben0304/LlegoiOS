@@ -1,4 +1,5 @@
 import Foundation
+import LlegoShared
 import XCTest
 @testable import LlegoiOS
 

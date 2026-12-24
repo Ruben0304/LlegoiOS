@@ -49,53 +49,7 @@ struct ConversationalSearchView: View {
                 .ignoresSafeArea()
                 .animation(.easeInOut(duration: 0.8), value: gradientManager.currentCategoryIndex)
 
-            VStack(spacing: 0) {
-                // Messages ScrollView
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(spacing: 16) {
-                            if $viewModel.messages.isEmpty {
-                                // Estado vacío minimalista
-                                VStack(spacing: 12) {
-                                    Image(systemName: "magnifyingglass")
-                                        .scaledFont(size: 48, weight: .ultraLight, relativeTo: .largeTitle)
-                                        .foregroundColor(.secondary.opacity(0.3))
-
-                                    Text("¿Qué estás buscando?")
-                                        .scaledFont(size: 20, weight: .light, relativeTo: .title3)
-                                        .foregroundColor(.secondary.opacity(0.6))
-                                }
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .padding(.top, 120)
-                            } else {
-                                ForEach(viewModel.messages) { message in
-                                    MessageBubble(
-                                        message: message,
-                                        selectedProductId: $selectedProductId,
-                                        isLoadingProducts: viewModel.loadingProductsMessageId == message.id
-                                    )
-                                    .id(message.id)
-                                }
-
-                                // Typing indicator
-                                if viewModel.isTyping {
-                                    TypingIndicator()
-                                }
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 20)
-                    }
-                    .onChange(of: $viewModel.messages.count) { _, _ in
-                        if let lastMessage = $viewModel.messages.last {
-                            withAnimation {
-                                proxy.scrollTo(lastMessage.id, anchor: .bottom)
-                            }
-                        }
-                    }
-                }
-            }
-
+            conversationList
         }
         .navigationBarBackButtonHidden(true)
         .toolbar {
@@ -106,17 +60,6 @@ struct ConversationalSearchView: View {
                 })
             }
 
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button(action: {
-                    // Acción para el botón plus (adjuntar archivos, etc.)
-                }) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "play.circle")
-                        Text("Tutorial")
-                    }
-                }
-            }
-
             // Input en el toolbar inferior
             ToolbarItem(placement: .bottomBar) {
                 messageInputToolbar
@@ -124,43 +67,83 @@ struct ConversationalSearchView: View {
 
             // Botón de enviar en el toolbar inferior - estilo estándar
             ToolbarItem(placement: .bottomBar) {
-                Button(action: handleSendAction) {
-                    Image(systemName: "paperplane")
+                // Mientras responde, el mismo botón pasa a ser "parar".
+                Button(action: sendOrStop) {
+                    Image(systemName: viewModel.isGenerating ? "stop.circle.fill" : "paperplane")
                         .scaledFont(size: 16, weight: .semibold, relativeTo: .body)
                         .foregroundColor(gradientManager.currentAccentColor)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
+                        .contentTransition(.symbolEffect(.replace))
                 }
-                .accessibilityLabel("Enviar mensaje")
-                .disabled(messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel(viewModel.isGenerating ? "Parar respuesta" : "Enviar mensaje")
+                .disabled(!viewModel.isGenerating && !hasText)
             }
         }
         .onAppear {
-            print("\n╔═══════════════════════════════════════════════════╗")
-            print("║  [VIEW] onAppear - ConversationalSearchView       ║")
-            print("╚═══════════════════════════════════════════════════╝")
-            print("🎨 [VIEW] categoryIndex: \(categoryIndex)")
-            print("📊 [VIEW] Mensajes actuales: \(viewModel.messages.count)")
-            print("🔍 [VIEW] Search Mode: \(searchMode.title)")
 
             // Establecer el índice de categoría para mantener el mismo fondo de HomeView
             gradientManager.setCategoryIndex(categoryIndex)
-            print("✅ [VIEW] Gradient actualizado\n")
 
             // Mensaje inicial del asistente
-            if $viewModel.messages.isEmpty {
-                print("📭 [VIEW] Lista de mensajes vacía - enviando mensaje de bienvenida en 0.4s\n")
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    withAnimation {
-                        viewModel.sendWelcomeMessage(mode: searchMode)
-                    }
+            if viewModel.messages.isEmpty {
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.85).delay(0.15)) {
+                    viewModel.sendWelcomeMessage(mode: searchMode)
                 }
-            } else {
-                print("📬 [VIEW] Ya hay mensajes - omitiendo mensaje de bienvenida\n")
             }
         }
         .fullScreenCover(item: $selectedProductId) { productId in
             ProductDetailView(productId: productId)
+        }
+    }
+
+    // MARK: - Conversación
+
+    private var conversationList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 16) {
+                    ForEach(viewModel.messages) { message in
+                        MessageBubble(
+                            message: message,
+                            selectedProductId: $selectedProductId,
+                            isLoadingProducts: viewModel.loadingProductsMessageId == message.id,
+                            onRetry: { viewModel.retryLastMessage() }
+                        )
+                        .id(message.id)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    // Mientras no haya preguntado nada, se le enseña qué puede pedir.
+                    if !viewModel.messages.isEmpty, !viewModel.messages.contains(where: \.isFromUser) {
+                        AISuggestionChips { suggestion in
+                            messageText = ""
+                            viewModel.sendMessage(suggestion)
+                        }
+                        .transition(.opacity)
+                    }
+
+                    if viewModel.isTyping {
+                        TypingIndicator()
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+                }
+                .animation(.spring(response: 0.45, dampingFraction: 0.86), value: viewModel.messages.count)
+                .animation(.easeOut(duration: 0.25), value: viewModel.isTyping)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 20)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: viewModel.messages.count) { _, _ in
+                scrollToBottom(proxy)
+            }
+            // La respuesta crece mientras llega: sin esto se quedaría por debajo de lo visible.
+            .onChange(of: viewModel.messages.last?.text) { _, _ in
+                scrollToBottom(proxy, animated: false)
+            }
+            .onChange(of: viewModel.isTyping) { _, typing in
+                if typing { scrollToBottom(proxy) }
+            }
         }
     }
 
@@ -201,23 +184,38 @@ struct ConversationalSearchView: View {
             .frame(maxWidth: .infinity)
     }
 
+    private func sendOrStop() {
+        if viewModel.isGenerating {
+            viewModel.stopGenerating()
+        } else {
+            handleSendAction()
+        }
+    }
+
+    private var hasText: Bool {
+        !messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
+        guard let last = viewModel.messages.last else { return }
+        if animated {
+            withAnimation(.easeOut(duration: 0.3)) { proxy.scrollTo(last.id, anchor: .bottom) }
+        } else {
+            proxy.scrollTo(last.id, anchor: .bottom)
+        }
+    }
+
     // MARK: - Send Action Handler
     private func handleSendAction() {
-        print("\n╔═══════════════════════════════════════════════════╗")
-        print("║  [VIEW] handleSendAction                          ║")
-        print("╚═══════════════════════════════════════════════════╝")
         Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.llego", category: "Chat").debug("Mensaje: \(messageText, privacy: .private)")
 
         if messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            print("⚠️ [VIEW] Mensaje vacío - mostrando feedback de error")
 
             // Mostrar feedback de error
             let generator = UINotificationFeedbackGenerator()
             generator.notificationOccurred(.error)
 
-            print("❌ [VIEW] Error: Escribe un mensaje\n")
         } else {
-            print("✅ [VIEW] Mensaje válido - llamando sendMessage()\n")
             sendMessage()
         }
     }
@@ -225,18 +223,13 @@ struct ConversationalSearchView: View {
     // MARK: - Actions
     private func sendMessage() {
         guard !messageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            print("⚠️ [VIEW] sendMessage() llamado con mensaje vacío - abortando\n")
             return
         }
 
         let textToSend = messageText
         messageText = ""
 
-        print("╔═══════════════════════════════════════════════════╗")
-        print("║  [VIEW] sendMessage                               ║")
-        print("╚═══════════════════════════════════════════════════╝")
         Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.llego", category: "Chat").debug("Enviando mensaje: \(textToSend, privacy: .private)")
-        print("🧹 [VIEW] TextField limpiado\n")
 
         // Enviar al ViewModel
         viewModel.sendMessage(textToSend)
@@ -250,47 +243,12 @@ struct MessageBubble: View {
     let message: ConversationalChatMessage
     @Binding var selectedProductId: String?
     var isLoadingProducts: Bool = false
-    @State private var hasLoggedRender = false
+    var onRetry: (() -> Void)? = nil
+    @State private var containerWidth: CGFloat = 0
 
+    /// 84 % del ancho que le da la pantalla (no `UIScreen`, que falla en iPad y pantalla dividida).
     private var maxAssistantWidth: CGFloat {
-        UIScreen.main.bounds.width * 0.84
-    }
-
-    // MARK: - Debug Logging
-    private static func logMessageRender(message: ConversationalChatMessage, responseType: String) {
-        print("\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-        print("🎨 [UI RENDER] MessageBubble - Mensaje del Asistente")
-        print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-        print("📋 [UI] Response Type: \"\(responseType)\"")
-        Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.llego", category: "Chat").debug("Respuesta: \(message.text, privacy: .private)")
-        print("📦 [UI] Products count: \(message.productEntities?.count ?? 0)")
-        print("🏪 [UI] Branches count: \(message.branchEntities?.count ?? 0)")
-        if let confidence = message.confidence {
-            print("🧠 [UI] Confidence: \(confidence)")
-        }
-
-        // Log de productos si existen
-        if let productEntities = message.productEntities, !productEntities.isEmpty {
-            print("\n✅ [UI RENDER] Renderizando \(productEntities.count) productos:")
-            for (index, product) in productEntities.enumerated() {
-                print("  ├─ Producto \(index + 1): \(product.name) - $\(product.price)")
-            }
-        }
-
-        // Log de branches si existen
-        if let branchEntities = message.branchEntities, !branchEntities.isEmpty {
-            print("\n✅ [UI RENDER] Renderizando \(branchEntities.count) tiendas:")
-            for (index, branch) in branchEntities.enumerated() {
-                print("  ├─ Tienda \(index + 1): \(branch.name)")
-            }
-        }
-
-        // Si no hay entidades
-        if (message.productEntities?.isEmpty ?? true) && (message.branchEntities?.isEmpty ?? true) {
-            print("\nℹ️ [UI RENDER] Tipo: \(responseType) - Solo texto, sin entidades a renderizar")
-        }
-
-        print("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n")
+        containerWidth > 0 ? containerWidth * 0.84 : .infinity
     }
 
     var body: some View {
@@ -301,12 +259,7 @@ struct MessageBubble: View {
                 assistantBody
             }
         }
-        .onAppear {
-            guard !hasLoggedRender else { return }
-            guard !message.isFromUser, let responseType = message.responseType else { return }
-            hasLoggedRender = true
-            Self.logMessageRender(message: message, responseType: responseType)
-        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
     }
 
     // MARK: - Mensaje del usuario
@@ -322,21 +275,6 @@ struct MessageBubble: View {
                     RoundedRectangle(cornerRadius: 18).fill(.regularMaterial)
                 }
                 .foregroundColor(.primary)
-
-            AsyncImage(url: URL(string: "https://i.pravatar.cc/150?img=12")) { phase in
-                switch phase {
-                case .empty:
-                    Circle().fill(Color.gray.opacity(0.3)).frame(width: 32, height: 32)
-                case .success(let image):
-                    image.resizable().scaledToFill()
-                        .frame(width: 32, height: 32).clipShape(Circle())
-                        .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
-                case .failure:
-                    Circle().fill(Color.gray.opacity(0.3)).frame(width: 32, height: 32)
-                @unknown default:
-                    EmptyView()
-                }
-            }
         }
     }
 
@@ -354,6 +292,19 @@ struct MessageBubble: View {
                 .foregroundColor(.primary)
                 .frame(maxWidth: maxAssistantWidth, alignment: .leading)
 
+            if message.isRetryable, let onRetry {
+                Button(action: onRetry) {
+                    Label("Reintentar", systemImage: "arrow.clockwise")
+                        .scaledFont(size: 14, weight: .semibold, relativeTo: .subheadline)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .background(Capsule().fill(GradientStateManager.shared.currentAccentColor.opacity(0.14)))
+                        .foregroundStyle(GradientStateManager.shared.currentAccentColor)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
             // Indicador mientras se cargan los productos (tras el streaming)
             if isLoadingProducts {
                 ProductsLoadingIndicator()
@@ -369,8 +320,9 @@ struct MessageBubble: View {
                     !productEntities.isEmpty
                 {
                     VStack(spacing: 10) {
-                        ForEach(productEntities) { product in
+                        ForEach(Array(productEntities.enumerated()), id: \.element.id) { index, product in
                             AIProductCard(product: product)
+                                .cascadeIn(index: index)
                                 .onTapGesture {
                                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                     selectedProductId = product.id
@@ -385,11 +337,12 @@ struct MessageBubble: View {
                     !branchEntities.isEmpty
                 {
                     VStack(spacing: 10) {
-                        ForEach(branchEntities) { branch in
+                        ForEach(Array(branchEntities.enumerated()), id: \.element.id) { index, branch in
                             NavigationLink(destination: StoreDetailView(store: branch.toStore())) {
                                 AIStoreCard(branch: branch)
                             }
                             .buttonStyle(.plain)
+                            .cascadeIn(index: index)
                         }
                     }
                     .frame(maxWidth: maxAssistantWidth, alignment: .leading)
@@ -476,10 +429,18 @@ struct ProductsLoadingIndicator: View {
 
 struct TypingIndicator: View {
     @State private var shimmerOffset: CGFloat = -1.0
+    @State private var startedAt = Date()
+    @ObservedObject private var gradientManager = GradientStateManager.shared
+
+    private static let steps = [
+        "Entendiendo lo que buscas…",
+        "Buscando en los negocios cercanos…",
+        "Comparando precios…",
+        "Preparando tu respuesta…",
+    ]
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            // Avatar del sistema
             Image("icon")
                 .resizable()
                 .scaledToFill()
@@ -487,71 +448,120 @@ struct TypingIndicator: View {
                 .clipShape(Circle())
                 .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
 
-            // AI Skeleton con gradiente rosa/morado
-            VStack(alignment: .leading, spacing: 8) {
-                // Línea 1 - larga
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(aiGradient)
-                    .frame(width: 220, height: 12)
+            VStack(alignment: .leading, spacing: 10) {
+                // El texto avanza solo y se queda en el último paso si la respuesta tarda.
+                TimelineView(.periodic(from: startedAt, by: 1.8)) { timeline in
+                    let step = min(Self.steps.count - 1, Int(timeline.date.timeIntervalSince(startedAt) / 1.8))
+                    Text(Self.steps[step])
+                        .scaledFont(size: 13, weight: .medium, relativeTo: .footnote)
+                        .foregroundStyle(.secondary)
+                        .contentTransition(.opacity)
+                        .animation(.easeInOut(duration: 0.3), value: step)
+                }
 
-                // Línea 2 - media
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(aiGradient)
-                    .frame(width: 180, height: 12)
-
-                // Línea 3 - corta
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(aiGradient)
-                    .frame(width: 140, height: 12)
+                VStack(alignment: .leading, spacing: 8) {
+                    skeletonLine(width: 220)
+                    skeletonLine(width: 180)
+                    skeletonLine(width: 140)
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(
-                RoundedRectangle(cornerRadius: 18)
-                    .fill(.regularMaterial)
-            )
+            .background(RoundedRectangle(cornerRadius: 18).fill(.regularMaterial))
             .overlay(
-                // Shimmer effect
                 LinearGradient(
-                    gradient: Gradient(colors: [
-                        Color.white.opacity(0.0),
-                        Color.white.opacity(0.6),
-                        Color.white.opacity(0.0),
-                    ]),
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: 100)
-                .offset(x: shimmerOffset * 300)
+                    colors: [.white.opacity(0), .white.opacity(0.6), .white.opacity(0)],
+                    startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 100)
+                    .offset(x: shimmerOffset * 300)
             )
-            .mask(
-                RoundedRectangle(cornerRadius: 18)
-            )
+            .mask(RoundedRectangle(cornerRadius: 18))
 
             Spacer()
         }
         .onAppear {
-            withAnimation(
-                .linear(duration: 1.5)
-                    .repeatForever(autoreverses: false)
-            ) {
+            startedAt = Date()
+            withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) {
                 shimmerOffset = 2.0
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Llego AI está preparando la respuesta")
     }
 
-    // Gradiente AI con colores rosa/morado
-    private var aiGradient: LinearGradient {
-        LinearGradient(
-            gradient: Gradient(colors: [
-                Color(red: 0.9, green: 0.4, blue: 0.9).opacity(0.3),  // Rosa
-                Color(red: 0.6, green: 0.4, blue: 0.9).opacity(0.3),  // Morado
-                Color(red: 0.8, green: 0.5, blue: 1.0).opacity(0.3),  // Lila
-            ]),
-            startPoint: .leading,
-            endPoint: .trailing
-        )
+    private func skeletonLine(width: CGFloat) -> some View {
+        let accent = gradientManager.currentAccentColor
+        return RoundedRectangle(cornerRadius: 8)
+            .fill(LinearGradient(colors: [accent.opacity(0.22), accent.opacity(0.10)],
+                                 startPoint: .leading, endPoint: .trailing))
+            .frame(width: width, height: 12)
     }
+}
+
+/// Sugerencias de qué pedir mientras la conversación no ha empezado.
+struct AISuggestionChips: View {
+    let onSelect: (String) -> Void
+    @ObservedObject private var gradientManager = GradientStateManager.shared
+
+    private static let suggestions: [(icon: String, text: String)] = [
+        ("fork.knife", "Pizza y refresco para dos"),
+        ("gift", "Algo dulce para regalar"),
+        ("tag", "Lo más barato para almorzar"),
+        ("storefront", "¿Qué negocios hay abiertos cerca?"),
+    ]
+
+    var body: some View {
+        let accent = gradientManager.currentAccentColor
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Prueba con…")
+                .scaledFont(size: 13, weight: .semibold, relativeTo: .footnote)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 4)
+
+            ForEach(Array(Self.suggestions.enumerated()), id: \.offset) { index, item in
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    onSelect(item.text)
+                } label: {
+                    Label(item.text, systemImage: item.icon)
+                        .scaledFont(size: 15, weight: .medium, relativeTo: .subheadline)
+                        .foregroundStyle(accent.mix(with: .black, by: 0.25))
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .background(Capsule().fill(accent.opacity(0.12)))
+                        .overlay(Capsule().strokeBorder(accent.opacity(0.25), lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .cascadeIn(index: index + 1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 6)
+    }
+}
+
+/// Entrada escalonada: cada elemento aparece con un pequeño retraso respecto al anterior.
+private struct CascadeIn: ViewModifier {
+    let index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown || reduceMotion ? 0 : 16)
+            .scaleEffect(shown || reduceMotion ? 1 : 0.97)
+            .onAppear {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.82).delay(Double(index) * 0.07)) {
+                    shown = true
+                }
+            }
+    }
+}
+
+extension View {
+    fileprivate func cascadeIn(index: Int) -> some View { modifier(CascadeIn(index: index)) }
 }
 
 // MARK: - StreamingMarkdownText

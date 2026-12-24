@@ -1,6 +1,7 @@
 import Combine
 import MapKit
 import SwiftUI
+import LlegoShared
 
 struct OrderDetailView: View {
     @StateObject private var viewModel: OrderDetailViewModel
@@ -1270,6 +1271,8 @@ struct OrderDetailView: View {
             return "Pago fallido"
         case .cancelled:
             return "Pago cancelado"
+        default:
+            return "Pago sin datos"
         }
     }
 
@@ -1286,6 +1289,8 @@ struct OrderDetailView: View {
                 return ("Fallido", .red)
             case .cancelled:
                 return ("Cancelado", .gray)
+            default:
+                return ("Sin datos", .gray)
             }
         }()
 

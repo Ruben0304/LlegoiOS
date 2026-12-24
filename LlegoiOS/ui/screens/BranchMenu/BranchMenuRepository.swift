@@ -5,8 +5,9 @@
 //  Cartas (menú OCR) de sucursales: búsqueda por texto y carta de una sucursal
 //
 
-import Apollo
+import ExportedKotlinPackages
 import Foundation
+import LlegoShared
 
 struct BranchMenuInfo: Identifiable, Sendable {
     let id: String
@@ -27,57 +28,31 @@ struct MenuSearchHit: Identifiable, Sendable {
 
 @MainActor
 final class BranchMenuRepository {
-    private let apolloClient: ApolloClient
-
-    init(apolloClient: ApolloClient = ApolloClientManager.shared.apollo) {
-        self.apolloClient = apolloClient
-    }
-
     func searchMenus(query: String) async throws -> [MenuSearchHit] {
-        let response = try await apolloClient.fetch(
-            query: LlegoAPI.SearchMenusQuery(query: query, first: 20, jwt: .none),
-            cachePolicy: .networkOnly
-        )
-        if let error = response.errors?.first {
-            throw NSError(domain: "GraphQL", code: -1, userInfo: [NSLocalizedDescriptionKey: error.message ?? "Error al buscar en las cartas"])
-        }
-        guard let data = response.data else {
-            throw NSError(domain: "GraphQL", code: -1, userInfo: [NSLocalizedDescriptionKey: "Error al buscar en las cartas"])
-        }
-        return data.searchMenus.map { result in
-            let menu = result.menu
-            return MenuSearchHit(
-                menu: BranchMenuInfo(
-                    id: menu.id,
-                    branchId: menu.branchId,
-                    imageUrl: URL(string: menu.imageUrl),
-                    ocrStatus: menu.ocrStatus,
-                    isActive: menu.isActive
-                ),
-                branchName: result.branch?.name ?? "Sucursal",
-                matchCount: result.matchCount,
-                matches: result.matches.map { match in
-                    match.polygon.compactMap { $0.count == 2 ? CGPoint(x: CGFloat($0[0]), y: CGFloat($0[1])) : nil }
-                }
-            )
+        try await SharedApi.run(jwt: nil) { _ in
+            try await ExportedKotlinPackages.cu.llego.shared.api.SearchApi.shared.searchMenus(
+                accessToken: nil, tokenType: nil, query: query, branchType: nil)
+        }.results.map { result in
+            MenuSearchHit(
+                menu: BranchMenuInfo(shared: result.menu),
+                branchName: result.branchName ?? "Sucursal",
+                matchCount: Int(result.matchCount),
+                matches: result.matches.map { $0.polygon.map { CGPoint(x: $0.x, y: $0.y) } })
         }
     }
 
     func fetchBranchMenu(branchId: String) async throws -> BranchMenuInfo? {
-        let response = try await apolloClient.fetch(
-            query: LlegoAPI.GetBranchMenuQuery(branchId: branchId, jwt: .none),
-            cachePolicy: .networkOnly
-        )
-        if let error = response.errors?.first {
-            throw NSError(domain: "GraphQL", code: -1, userInfo: [NSLocalizedDescriptionKey: error.message ?? "Error al cargar la carta"])
-        }
-        guard let menu = response.data?.branchMenu else { return nil }
-        return BranchMenuInfo(
-            id: menu.id,
-            branchId: menu.branchId,
-            imageUrl: URL(string: menu.imageUrl),
-            ocrStatus: menu.ocrStatus,
-            isActive: menu.isActive
-        )
+        try await SharedApi.run(jwt: nil) { _ in
+            try await ExportedKotlinPackages.cu.llego.shared.api.BranchesApi.shared.fetchBranchMenu(
+                accessToken: nil, tokenType: nil, branchId: branchId)
+        }.menu.map(BranchMenuInfo.init(shared:))
+    }
+}
+
+extension BranchMenuInfo {
+    fileprivate init(shared menu: ExportedKotlinPackages.cu.llego.shared.catalog.BranchMenu) {
+        self.init(
+            id: menu.id, branchId: menu.branchId, imageUrl: URL(string: menu.imageUrl),
+            ocrStatus: menu.ocrStatus, isActive: menu.isActive)
     }
 }

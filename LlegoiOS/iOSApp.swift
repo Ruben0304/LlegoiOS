@@ -15,6 +15,10 @@ struct iOSApp: App {
 
     @MainActor
     init() {
+        let tabFont = UIFont.systemFont(ofSize: 10, weight: .semibold)
+        let roundedTabFont = tabFont.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 10) } ?? tabFont
+        UITabBarItem.appearance().setTitleTextAttributes([.font: roundedTabFont], for: .normal)
+        UITabBarItem.appearance().setTitleTextAttributes([.font: roundedTabFont], for: .selected)
         if Self.isTestMode {
             self.sharedModelContainer = nil
             self.modelContainerErrorMessage = nil
@@ -50,9 +54,6 @@ struct iOSApp: App {
         // Iniciar GPS silenciosamente desde el arranque.
         // Si no llega antes de renderizar Home, se usa La Habana como fallback.
         UserLocationManager.shared.startAutoLocation()
-
-        // Limpiar caché de Apollo en cada inicio para evitar datos desactualizados
-        ApolloClientManager.shared.clearDataCache()
 
         Task {
             await ServerClock.shared.sync()

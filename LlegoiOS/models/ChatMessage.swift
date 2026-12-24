@@ -16,6 +16,8 @@ struct ConversationalChatMessage: Identifiable, Equatable {
     var productEntities: [AIChatProductEntity]?
     var branchEntities: [AIChatBranchEntity]?
     var confidence: Double?
+    /// Error que tiene sentido reintentar (red o fallo general), a diferencia de un límite de cuota.
+    var isRetryable: Bool
 
     init(
         id: UUID = UUID(),
@@ -25,7 +27,8 @@ struct ConversationalChatMessage: Identifiable, Equatable {
         responseType: String? = nil,
         productEntities: [AIChatProductEntity]? = nil,
         branchEntities: [AIChatBranchEntity]? = nil,
-        confidence: Double? = nil
+        confidence: Double? = nil,
+        isRetryable: Bool = false
     ) {
         self.id = id
         self.text = text
@@ -35,5 +38,6 @@ struct ConversationalChatMessage: Identifiable, Equatable {
         self.productEntities = productEntities
         self.branchEntities = branchEntities
         self.confidence = confidence
+        self.isRetryable = isRetryable
     }
 }

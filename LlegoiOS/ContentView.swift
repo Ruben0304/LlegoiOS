@@ -168,6 +168,7 @@ struct MainAppView: View {
                     }
                     // .searchToolbarBehavior(.minimize)
                     .tabBarMinimizeBehavior(.onScrollDown)
+                    .sensoryFeedback(.selection, trigger: selectedTab)
                     .tint(gradientManager.currentAccentColor)
 
                     // .toolbarBackground(.hidden, for: .tabBar)

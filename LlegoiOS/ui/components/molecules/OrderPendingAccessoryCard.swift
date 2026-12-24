@@ -1,4 +1,5 @@
 import SwiftUI
+import LlegoShared
 
 @available(iOS 26.0, *)
 struct OrderPendingAccessoryCard: View {
@@ -98,6 +99,7 @@ struct OrderPendingAccessoryCard: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
+        .llegoGlassHighlights()
         .contentShape(Rectangle())
         .onTapGesture {
             onTap()

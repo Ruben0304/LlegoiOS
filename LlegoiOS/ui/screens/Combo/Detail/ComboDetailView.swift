@@ -705,10 +705,9 @@ struct ComboDetailView: View {
         withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) {
             showAddedToCartFeedback = true
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            withAnimation(.easeOut(duration: 0.25)) {
-                showAddedToCartFeedback = false
-            }
+        Task { @MainActor in
+            await cartPackageAnimation.waitForFeedbackEnd()
+            withAnimation(.easeOut(duration: 0.25)) { showAddedToCartFeedback = false }
         }
     }
 

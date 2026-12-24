@@ -1,5 +1,14 @@
-import SwiftUI
+import ExportedKotlinPackages
+import LlegoShared
 import MapKit
+import SwiftUI
+
+/// Valores de `addressType` que entiende el backend.
+private enum PropertyType: String {
+    case house = "HOUSE"
+    case apartment = "APARTMENT"
+    case office = "OFFICE"
+}
 
 struct AddressFormView: View {
     @Environment(\.dismiss) private var dismiss
@@ -7,7 +16,7 @@ struct AddressFormView: View {
     @State private var street: String = ""
     @State private var city: String = ""
     @State private var reference: String = ""
-    @State private var addressType: String = LlegoAPI.AddressTypeEnum.house.rawValue
+    @State private var addressType: String = PropertyType.house.rawValue
     @State private var buildingName: String = ""
     @State private var floor: String = ""
     @State private var apartment: String = ""
@@ -25,7 +34,7 @@ struct AddressFormView: View {
     ))
     @State private var selectedCoordinate: CLLocationCoordinate2D?
 
-    let onSave: (LlegoAPI.SavedAddressInput, Bool) -> Void
+    let onSave: (ExportedKotlinPackages.cu.llego.shared.account.NewSavedAddress, Bool) -> Void
 
     var body: some View {
         NavigationStack {
@@ -39,13 +48,13 @@ struct AddressFormView: View {
 
                 Section(header: Text("Detalles del Edificio")) {
                     Picker("Tipo de Propiedad", selection: $addressType) {
-                        Text("Casa").tag(LlegoAPI.AddressTypeEnum.house.rawValue)
-                        Text("Edificio").tag(LlegoAPI.AddressTypeEnum.apartment.rawValue)
-                        Text("Oficina").tag(LlegoAPI.AddressTypeEnum.office.rawValue)
+                        Text("Casa").tag(PropertyType.house.rawValue)
+                        Text("Edificio").tag(PropertyType.apartment.rawValue)
+                        Text("Oficina").tag(PropertyType.office.rawValue)
                     }
                     .pickerStyle(SegmentedPickerStyle())
 
-                    if addressType != LlegoAPI.AddressTypeEnum.house.rawValue {
+                    if addressType != PropertyType.house.rawValue {
                         TextField("Nombre del Edificio", text: $buildingName)
                         TextField("Piso", text: $floor)
                         TextField("Apartamento", text: $apartment)
@@ -94,18 +103,18 @@ struct AddressFormView: View {
             .navigationBarItems(
                 leading: Button("Cancelar") { dismiss() },
                 trailing: Button("Guardar") {
-                    let input = LlegoAPI.SavedAddressInput(
+                    let input = ExportedKotlinPackages.cu.llego.shared.account.NewSavedAddress(
                         label: label.isEmpty ? "Nueva Dirección" : label,
                         street: street,
                         latitude: region.center.latitude,
                         longitude: region.center.longitude,
-                        city: city.isEmpty ? .none : .some(city),
-                        reference: reference.isEmpty ? .none : .some(reference),
-                        addressType: (LlegoAPI.AddressTypeEnum(rawValue: addressType) ?? .other).rawValue,
-                        buildingName: buildingName.isEmpty ? .none : .some(buildingName),
-                        floor: floor.isEmpty ? .none : .some(floor),
-                        apartment: apartment.isEmpty ? .none : .some(apartment),
-                        deliveryInstructions: deliveryInstructions.isEmpty ? .none : .some(deliveryInstructions),
+                        city: city.isEmpty ? nil : city,
+                        reference: reference.isEmpty ? nil : reference,
+                        addressType: addressType,
+                        buildingName: buildingName.isEmpty ? nil : buildingName,
+                        floor: floor.isEmpty ? nil : floor,
+                        apartment: apartment.isEmpty ? nil : apartment,
+                        deliveryInstructions: deliveryInstructions.isEmpty ? nil : deliveryInstructions,
                         setAsDefault: isDefault
                     )
                     onSave(input, isDefault)

@@ -1,112 +1,42 @@
-import Apollo
+import ExportedKotlinPackages
 import Foundation
+import LlegoShared
 
 @MainActor
 final class CreateOrderRepository {
+    /// Manda el pedido con el token indicado. Se inyecta en los tests.
+    typealias Submit = @MainActor (CheckoutPayload, String) async throws -> CreatedOrder
+
     private let jsonEncoder = JSONEncoder()
     private let jsonDecoder = JSONDecoder()
     private let pendingCheckout: PendingCheckout
-    private let performRequest: @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    private let submit: Submit
     private var checkoutKey: String?
     private var checkoutUserID: String?
 
-    init(pendingCheckout: PendingCheckout = PendingCheckout(),
-         performRequest: @escaping @Sendable (URLRequest) async throws -> (Data, URLResponse) = {
-             try await AuthenticatedURLSession.data(for: $0)
-         }) {
+    init(pendingCheckout: PendingCheckout = PendingCheckout(), submit: Submit? = nil) {
         self.pendingCheckout = pendingCheckout
-        self.performRequest = performRequest
+        self.submit = submit ?? { try await Self.submitToBackend($0, jwt: $1) }
     }
 
     func clearPendingCheckout() {
         guard let checkoutKey, let checkoutUserID else { return }
-        pendingCheckout.clear(for: checkoutKey, userID: checkoutUserID, endpoint: ApolloClientManager.baseURL)
+        pendingCheckout.clear(for: checkoutKey, userID: checkoutUserID, endpoint: SharedApi.baseURL)
         self.checkoutKey = nil
     }
 
     func markPaymentStarted() throws -> Bool {
         guard let checkoutKey, let checkoutUserID else { return false }
-        return try pendingCheckout.markPaymentStarted(for: checkoutKey, userID: checkoutUserID, endpoint: ApolloClientManager.baseURL)
+        return try pendingCheckout.markPaymentStarted(for: checkoutKey, userID: checkoutUserID, endpoint: SharedApi.baseURL)
     }
 
     func pendingOrder(userID: String) -> (id: String, number: String)? {
-        pendingCheckout.pendingOrder(userID: userID, endpoint: ApolloClientManager.baseURL)
+        pendingCheckout.pendingOrder(userID: userID, endpoint: SharedApi.baseURL)
     }
 
     func hasPendingPayload(userID: String) -> Bool {
-        pendingCheckout.pendingPayload(userID: userID, endpoint: ApolloClientManager.baseURL) != nil
+        pendingCheckout.pendingPayload(userID: userID, endpoint: SharedApi.baseURL) != nil
     }
-
-    private static let mutation = """
-            mutation CreateOrder($input: CreateOrderInput!, $jwt: String!) {
-              createOrder(input: $input, jwt: $jwt) {
-                id
-                orderNumber
-                status
-                subtotal
-                deliveryFee
-                total
-                currency
-                paymentMethod
-                paymentStatus
-                createdAt
-                deliveryMode
-                scheduledFor
-                items {
-                  itemType
-                  itemId
-                  productId
-                  name
-                  price
-                  quantity
-                  basePrice
-                  finalPrice
-                  discountType
-                  discountValue
-                  imageUrl
-                  lineTotal
-                  comboSelections {
-                    slotId
-                    slotName
-                    selectedOptions {
-                      productId
-                      name
-                      price
-                      quantity
-                      priceAdjustment
-                      modifiers {
-                        name
-                        priceAdjustment
-                      }
-                    }
-                  }
-                }
-                discounts {
-                  id
-                  title
-                  amount
-                  type
-                }
-                deliveryAddress {
-                  street
-                  city
-                  reference
-                }
-                pickupAddress {
-                  street
-                }
-                branch {
-                  id
-                  name
-                  avatarUrl
-                }
-                business {
-                  id
-                  name
-                }
-              }
-            }
-            """
 
     // MARK: - Create Order
 
@@ -167,61 +97,55 @@ final class CreateOrderRepository {
         jwt: String,
         completion: @escaping @Sendable (Result<CreatedOrder, Error>) -> Void
     ) {
-        var payload = MixedCreateOrderRequestPayload(
-            query: Self.mutation,
-            variables: .init(
-                jwt: jwt,
-                input: .init(
-                    branchId: branchId,
-                    items: items.map { item in
+        var payload = CheckoutPayload(
+            branchId: branchId,
+            items: items.map { item in
+                .init(
+                    quantity: item.quantity,
+                    itemType: item.itemType.rawValue,
+                    productId: item.productId,
+                    comboId: item.comboId,
+                    comboSelections: item.comboSelections?.map { selection in
                         .init(
-                            quantity: item.quantity,
-                            itemType: item.itemType.rawValue,
-                            productId: item.productId,
-                            comboId: item.comboId,
-                            comboSelections: item.comboSelections?.map { selection in
+                            slotId: selection.slotId,
+                            selectedOptions: selection.selectedOptions.map { option in
                                 .init(
-                                    slotId: selection.slotId,
-                                    selectedOptions: selection.selectedOptions.map { option in
-                                        .init(
-                                            productId: option.productId,
-                                            quantity: option.quantity,
-                                            modifiers: option.modifiers.map { .init(name: $0.name) }
-                                        )
-                                    }
+                                    productId: option.productId,
+                                    quantity: option.quantity,
+                                    modifiers: option.modifiers.map { .init(name: $0.name) }
                                 )
-                            },
-                            showcaseId: item.showcaseId,
-                            requestDescription: item.description
+                            }
                         )
                     },
-                    fulfillment: .init(
-                        type: fulfillment.type.rawValue,
-                        pickupBranchId: fulfillment.pickupBranchId,
-                        pickupWindowId: fulfillment.pickupWindowId
-                    ),
-                    deliveryAddress: deliveryAddress.map {
-                        .init(
-                            street: $0.street,
-                            latitude: $0.latitude,
-                            longitude: $0.longitude,
-                            city: $0.city,
-                            reference: $0.reference,
-                            addressType: $0.addressType,
-                            buildingName: $0.buildingName,
-                            floor: $0.floor,
-                            apartment: $0.apartment,
-                            deliveryInstructions: $0.deliveryInstructions
-                        )
-                    },
-                    paymentMethod: paymentMethod,
-                    paymentIntentId: paymentIntentId,
-                    comments: comments,
-                    promoCode: promoCode,
-                    scheduledFor: scheduledFor.map { iso8601String(from: $0) },
-                    idempotencyKey: idempotencyKey
+                    showcaseId: item.showcaseId,
+                    requestDescription: item.description
                 )
-            )
+            },
+            fulfillment: .init(
+                type: fulfillment.type.rawValue,
+                pickupBranchId: fulfillment.pickupBranchId,
+                pickupWindowId: fulfillment.pickupWindowId
+            ),
+            deliveryAddress: deliveryAddress.map {
+                .init(
+                    street: $0.street,
+                    latitude: $0.latitude,
+                    longitude: $0.longitude,
+                    city: $0.city,
+                    reference: $0.reference,
+                    addressType: $0.addressType,
+                    buildingName: $0.buildingName,
+                    floor: $0.floor,
+                    apartment: $0.apartment,
+                    deliveryInstructions: $0.deliveryInstructions
+                )
+            },
+            paymentMethod: paymentMethod,
+            paymentIntentId: paymentIntentId,
+            comments: comments,
+            promoCode: promoCode,
+            scheduledFor: scheduledFor.map { iso8601String(from: $0) },
+            idempotencyKey: idempotencyKey
         )
 
         do {
@@ -231,13 +155,13 @@ final class CreateOrderRepository {
                                   userInfo: [NSLocalizedDescriptionKey: "No se pudo identificar la sesión"])
                 }
                 jsonEncoder.outputFormatting = .sortedKeys
-                let input = try jsonEncoder.encode(payload.variables.input)
-                payload.variables.input.idempotencyKey = try pendingCheckout.key(
-                    for: input, userID: userID, endpoint: ApolloClientManager.baseURL)
+                let input = try jsonEncoder.encode(payload)
+                payload.idempotencyKey = try pendingCheckout.key(
+                    for: input, userID: userID, endpoint: SharedApi.baseURL)
                 checkoutUserID = userID
             }
-            checkoutKey = payload.variables.input.idempotencyKey
-            send(payload, rememberOrder: idempotencyKey == nil, completion: completion)
+            checkoutKey = payload.idempotencyKey
+            send(payload, jwt: jwt, rememberOrder: idempotencyKey == nil, completion: completion)
         } catch {
             completion(.failure(error))
         }
@@ -245,150 +169,74 @@ final class CreateOrderRepository {
 
     func recoverPending(userID: String, completion: @escaping @Sendable (Result<CreatedOrder, Error>) -> Void) {
         guard let jwt = AuthManager.shared.getAccessToken(), !jwt.isEmpty,
-              let pending = pendingCheckout.pendingPayload(userID: userID, endpoint: ApolloClientManager.baseURL) else {
+              let pending = pendingCheckout.pendingPayload(userID: userID, endpoint: SharedApi.baseURL) else {
             completion(.failure(NSError(domain: "CreateOrderRepository", code: -5,
                 userInfo: [NSLocalizedDescriptionKey: "No se encontró el pedido pendiente para esta sesión"])))
             return
         }
         do {
-            var input = try jsonDecoder.decode(MixedCreateOrderRequestPayload.Input.self, from: pending.payload)
+            var input = try jsonDecoder.decode(CheckoutPayload.self, from: pending.payload)
             input.idempotencyKey = pending.key
             checkoutKey = pending.key
             checkoutUserID = userID
-            send(.init(query: Self.mutation, variables: .init(jwt: jwt, input: input)),
-                 rememberOrder: true, completion: completion)
+            send(input, jwt: jwt, rememberOrder: true, completion: completion)
         } catch {
             completion(.failure(error))
         }
     }
 
-    private func send(_ payload: MixedCreateOrderRequestPayload, rememberOrder: Bool,
+    private func send(_ payload: CheckoutPayload, jwt: String, rememberOrder: Bool,
                       completion: @escaping @Sendable (Result<CreatedOrder, Error>) -> Void) {
-        guard let endpointURL = URL(string: "\(ApolloClientManager.baseURL)/graphql") else {
-            completion(
-                .failure(
-                    NSError(
-                        domain: "CreateOrderRepository",
-                        code: -2,
-                        userInfo: [NSLocalizedDescriptionKey: "Endpoint GraphQL inválido"]
-                    )))
-            return
-        }
-
-        do {
-            let requestKey = payload.variables.input.idempotencyKey
-            let requestUserID = checkoutUserID
-            let requestGeneration = AuthManager.shared.sessionGeneration
-            var request = URLRequest(url: endpointURL)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try jsonEncoder.encode(payload)
-
-            Task {
-                do {
-                    let (data, response) = try await performRequest(request)
-                    guard SessionErrorPolicy.isCurrent(token: payload.variables.jwt, generation: requestGeneration,
-                        currentToken: AuthManager.shared.getAccessToken(),
-                        currentGeneration: AuthManager.shared.sessionGeneration) else {
-                        throw NSError(domain: "CreateOrderRepository", code: 401,
-                            userInfo: [NSLocalizedDescriptionKey: "La sesión cambió; revisa Mis pedidos"])
-                    }
-                    guard let httpResponse = response as? HTTPURLResponse else {
-                        throw NSError(
-                            domain: "CreateOrderRepository",
-                            code: -3,
-                            userInfo: [NSLocalizedDescriptionKey: "Respuesta HTTP inválida"]
-                        )
-                    }
-                    guard (200..<300).contains(httpResponse.statusCode) else {
-                        let rawMessage =
-                            String(data: data, encoding: .utf8) ?? "Respuesta desconocida"
-                        throw NSError(
-                            domain: "CreateOrderRepository",
-                            code: httpResponse.statusCode,
-                            userInfo: [NSLocalizedDescriptionKey: rawMessage]
-                        )
-                    }
-
-                    let decoded = try jsonDecoder.decode(MixedCreateOrderResponse.self, from: data)
-                    if let firstError = decoded.errors?.first {
-                        throw CreateOrderError(
-                            code: firstError.extensions?.code,
-                            message: firstError.message
-                        )
-                    }
-
-                    guard let order = decoded.data?.createOrder else {
-                        throw NSError(
-                            domain: "CreateOrderRepository",
-                            code: -4,
-                            userInfo: [NSLocalizedDescriptionKey: "No se pudo crear el pedido"]
-                        )
-                    }
-
-                    let createdOrder = mapToCreatedOrder(order)
-                    if rememberOrder, let requestKey, let requestUserID {
-                        try pendingCheckout.rememberOrder(for: requestKey, userID: requestUserID,
-                                                          endpoint: ApolloClientManager.baseURL, id: createdOrder.id,
-                                                          number: createdOrder.orderNumber)
-                    }
-                    completion(.success(createdOrder))
-                } catch {
-                    completion(.failure(error))
-                }
+        let requestUserID = checkoutUserID
+        let requestGeneration = AuthManager.shared.sessionGeneration
+        SharedApi.deliver(to: completion) { [self] in
+            let order = try await submit(payload, jwt)
+            guard SessionErrorPolicy.isCurrent(token: jwt, generation: requestGeneration,
+                currentToken: AuthManager.shared.getAccessToken(),
+                currentGeneration: AuthManager.shared.sessionGeneration) else {
+                throw NSError(domain: "CreateOrderRepository", code: 401,
+                    userInfo: [NSLocalizedDescriptionKey: "La sesión cambió; revisa Mis pedidos"])
             }
-        } catch {
-            completion(.failure(error))
+            if rememberOrder, let requestKey = payload.idempotencyKey, let requestUserID {
+                try pendingCheckout.rememberOrder(for: requestKey, userID: requestUserID,
+                                                  endpoint: SharedApi.baseURL, id: order.id,
+                                                  number: order.orderNumber)
+            }
+            return order
         }
     }
 
-    // MARK: - Mapping
-
-    private func mapToCreatedOrder(_ order: MixedCreateOrderResponse.DataContainer.CreateOrder)
-        -> CreatedOrder
-    {
-        let items = order.items.map { item in
-            CreatedOrderItem(
-                productId: item.productId ?? "",
-                name: item.name,
-                price: item.finalPrice ?? item.basePrice ?? 0,
-                quantity: item.quantity,
-                imageUrl: item.imageUrl ?? "",
-                lineTotal: item.lineTotal
+    private static func submitToBackend(_ payload: CheckoutPayload, jwt: String) async throws -> CreatedOrder {
+        var code: String?
+        do {
+            let outcome = try await SharedApi.run(jwt: jwt) {
+                tokenType -> ExportedKotlinPackages.cu.llego.shared.checkout.CreateOrderOutcome in
+                let outcome = try await ExportedKotlinPackages.cu.llego.shared.api.CheckoutApi.shared.createOrder(
+                    accessToken: jwt, tokenType: tokenType, order: payload.shared)
+                code = outcome.errorCode
+                return outcome
+            }
+            guard let order = outcome.order else {
+                throw NSError(domain: "CreateOrderRepository", code: -4,
+                    userInfo: [NSLocalizedDescriptionKey: "No se pudo crear el pedido"])
+            }
+            return CreatedOrder(
+                id: order.id,
+                orderNumber: order.orderNumber,
+                total: order.total,
+                currency: order.currency,
+                paymentMethod: order.paymentMethod,
+                items: order.lines.map {
+                    CreatedOrderItem(productId: $0.productId, name: $0.name, price: $0.price,
+                                     quantity: Int($0.quantity), imageUrl: $0.imageUrl ?? "")
+                },
+                branchName: order.branchName,
+                branchImageUrl: order.branchImageUrl,
+                deliveryStreet: order.street
             )
+        } catch where code != nil {
+            throw CreateOrderError(code: code, message: error.localizedDescription)
         }
-
-        let discounts = order.discounts.map { discount in
-            CreatedOrderDiscount(
-                id: discount.id,
-                title: discount.title,
-                amount: discount.amount,
-                type: discount.type
-            )
-        }
-
-        return CreatedOrder(
-            id: order.id,
-            orderNumber: order.orderNumber,
-            status: order.status,
-            subtotal: order.subtotal,
-            deliveryFee: order.deliveryFee,
-            total: order.total,
-            currency: order.currency,
-            paymentMethod: order.paymentMethod,
-            paymentStatus: order.paymentStatus,
-            createdAt: order.createdAt,
-            items: items,
-            discounts: discounts,
-            branchName: order.branch.name,
-            branchImageUrl: order.branch.avatarUrl,
-            businessName: order.business.name,
-            deliveryStreet: order.deliveryAddress?.street ?? order.pickupAddress?.street ?? "",
-            deliveryCity: order.deliveryAddress?.city,
-            deliveryReference: order.deliveryAddress?.reference,
-            deliveryMode: order.deliveryMode,
-            pickupAddress: order.pickupAddress?.street
-        )
     }
 
     /// Converts a Date to ISO 8601 UTC string for the backend (e.g. "2026-04-10T00:00:00.000Z")
@@ -446,24 +294,14 @@ struct DeliveryAddressInput {
 struct CreatedOrder {
     let id: String
     let orderNumber: String
-    let status: String
-    let subtotal: Double
-    let deliveryFee: Double
     let total: Double
     let currency: String
     let paymentMethod: String
-    let paymentStatus: String
-    let createdAt: String
     let items: [CreatedOrderItem]
-    let discounts: [CreatedOrderDiscount]
     let branchName: String
     let branchImageUrl: String?
-    let businessName: String
+    /// Calle de entrega; en una recogida, la de la tienda.
     let deliveryStreet: String
-    let deliveryCity: String?
-    let deliveryReference: String?
-    let deliveryMode: String?
-    let pickupAddress: String?
 
     var formattedTotal: String {
         String(format: "$%.2f", total)
@@ -476,38 +314,22 @@ struct CreatedOrderItem {
     let price: Double
     let quantity: Int
     let imageUrl: String
-    let lineTotal: Double
 }
 
-struct CreatedOrderDiscount {
-    let id: String
-    let title: String
-    let amount: Double
-    let type: String
-}
-
-private struct MixedCreateOrderRequestPayload: Encodable {
-    let query: String
-    var variables: Variables
-
-    struct Variables: Encodable {
-        let jwt: String
-        var input: Input
-    }
-
-    struct Input: Codable {
-        let branchId: String
-        let items: [Item]
-        let fulfillment: Fulfillment
-        let deliveryAddress: DeliveryAddress?
-        let paymentMethod: String
-        let paymentIntentId: String?
-        let comments: String?
-        let promoCode: String?
-        let scheduledFor: String?
-        // Con la misma clave, el backend devuelve el pedido ya creado en vez de duplicarlo.
-        var idempotencyKey: String?
-    }
+/// Contenido del pedido. PendingCheckout guarda este JSON en disco para reintentar con la misma clave:
+/// cambiar nombres o campos rompe la recuperación de pedidos ya guardados.
+struct CheckoutPayload: Codable {
+    let branchId: String
+    let items: [Item]
+    let fulfillment: Fulfillment
+    let deliveryAddress: DeliveryAddress?
+    let paymentMethod: String
+    let paymentIntentId: String?
+    let comments: String?
+    let promoCode: String?
+    let scheduledFor: String?
+    // Con la misma clave, el backend devuelve el pedido ya creado en vez de duplicarlo.
+    var idempotencyKey: String?
 
     struct Item: Codable {
         let quantity: Int
@@ -564,79 +386,40 @@ private struct MixedCreateOrderRequestPayload: Encodable {
     }
 }
 
-private struct MixedCreateOrderResponse: Decodable {
-    let data: DataContainer?
-    let errors: [GraphQLErrorPayload]?
+extension CheckoutPayload {
+    private typealias Checkout = ExportedKotlinPackages.cu.llego.shared.checkout
 
-    struct DataContainer: Decodable {
-        let createOrder: CreateOrder
-
-        struct CreateOrder: Decodable {
-            let id: String
-            let orderNumber: String
-            let status: String
-            let subtotal: Double
-            let deliveryFee: Double
-            let total: Double
-            let currency: String
-            let paymentMethod: String
-            let paymentStatus: String
-            let createdAt: String
-            let deliveryMode: String?
-            let scheduledFor: String?
-            let items: [Item]
-            let discounts: [Discount]
-            let deliveryAddress: DeliveryAddress?
-            let pickupAddress: PickupAddress?
-            let branch: Branch
-            let business: Business
-
-            struct Item: Decodable {
-                let productId: String?
-                let name: String
-                let quantity: Int
-                let basePrice: Double?
-                let finalPrice: Double?
-                let imageUrl: String?
-                let lineTotal: Double
-            }
-
-            struct Discount: Decodable {
-                let id: String
-                let title: String
-                let amount: Double
-                let type: String
-            }
-
-            struct DeliveryAddress: Decodable {
-                let street: String
-                let city: String?
-                let reference: String?
-            }
-
-            struct PickupAddress: Decodable {
-                let street: String?
-            }
-
-            struct Branch: Decodable {
-                let id: String
-                let name: String
-                let avatarUrl: String?
-            }
-
-            struct Business: Decodable {
-                let id: String
-                let name: String
-            }
-        }
-    }
-
-    struct GraphQLErrorPayload: Decodable {
-        let message: String
-        let extensions: Extensions?
-
-        struct Extensions: Decodable {
-            let code: String?
-        }
+    fileprivate var shared: ExportedKotlinPackages.cu.llego.shared.checkout.CheckoutOrder {
+        Checkout.CheckoutOrder(
+            branchId: branchId,
+            lines: items.map { item in
+                Checkout.CheckoutLine(
+                    itemType: item.itemType, quantity: Int32(item.quantity), productId: item.productId,
+                    comboId: item.comboId,
+                    comboSlots: item.comboSelections?.map { slot in
+                        Checkout.CheckoutComboSlot(slotId: slot.slotId, options: slot.selectedOptions.map {
+                            Checkout.CheckoutComboOption(
+                                productId: $0.productId, quantity: Int32($0.quantity),
+                                modifierNames: $0.modifiers.map(\.name))
+                        })
+                    },
+                    showcaseId: item.showcaseId, details: item.requestDescription)
+            },
+            fulfillmentType: fulfillment.type,
+            pickupBranchId: fulfillment.pickupBranchId,
+            pickupWindowId: fulfillment.pickupWindowId,
+            address: deliveryAddress.map {
+                Checkout.CheckoutAddress(
+                    street: $0.street, latitude: $0.latitude, longitude: $0.longitude, city: $0.city,
+                    reference: $0.reference, addressType: $0.addressType, buildingName: $0.buildingName,
+                    floor: $0.floor, apartment: $0.apartment, deliveryInstructions: $0.deliveryInstructions)
+            },
+            paymentMethod: paymentMethod,
+            paymentIntentId: paymentIntentId,
+            comments: comments,
+            promoCode: promoCode,
+            scheduledFor: scheduledFor,
+            idempotencyKey: idempotencyKey ?? ""
+        )
     }
 }

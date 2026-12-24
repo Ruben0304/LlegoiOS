@@ -1,5 +1,7 @@
-import SwiftUI
 import Combine
+import ExportedKotlinPackages
+import LlegoShared
+import SwiftUI
 
 struct SavedAddressesView: View {
     @Environment(\.dismiss) private var dismiss
@@ -107,7 +109,7 @@ class SavedAddressesViewModel: ObservableObject {
     @Published var errorMessage: String?
     private let repository = SavedAddressRepository()
     
-    func addAddress(input: LlegoAPI.SavedAddressInput) {
+    func addAddress(input: ExportedKotlinPackages.cu.llego.shared.account.NewSavedAddress) {
         isLoading = true
         Task { @MainActor in
             do {

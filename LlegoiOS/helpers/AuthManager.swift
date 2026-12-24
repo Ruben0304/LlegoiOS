@@ -1,5 +1,7 @@
 import Combine
+import ExportedKotlinPackages
 import Foundation
+import LlegoShared
 import os
 import SwiftUI
 
@@ -146,9 +148,8 @@ class AuthManager: ObservableObject {
     /// Obtener token de autorización
     func getAuthorizationHeader() -> String? {
         guard let token = getAccessToken() else { return nil }
-        let prefix = tokenType?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedPrefix = (prefix?.isEmpty == false) ? prefix! : "Bearer"
-        return "\(resolvedPrefix) \(token)"
+        return ExportedKotlinPackages.cu.llego.shared.core.AuthToken.shared
+            .authorizationHeader(token: token, tokenType: tokenType)
     }
 
     func getAccessToken() -> String? {
@@ -254,19 +255,6 @@ class AuthManager: ObservableObject {
     }
 
     private func normalizeAccessToken(_ token: String, tokenType: String?) -> String {
-        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return token }
-        if let prefix = tokenType?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !prefix.isEmpty
-        {
-            let lowerPrefix = prefix.lowercased() + " "
-            if trimmed.lowercased().hasPrefix(lowerPrefix) {
-                return String(trimmed.dropFirst(lowerPrefix.count))
-            }
-        }
-        if trimmed.lowercased().hasPrefix("bearer ") {
-            return String(trimmed.dropFirst("bearer ".count))
-        }
-        return trimmed
+        ExportedKotlinPackages.cu.llego.shared.core.AuthToken.shared.normalize(token: token, tokenType: tokenType)
     }
 }

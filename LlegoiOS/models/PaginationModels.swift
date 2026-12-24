@@ -15,7 +15,6 @@ struct PageInfo {
     let endCursor: String?
     let totalCount: Int
 
-    /// Initialize from Apollo generated PageInfo
     init(hasNextPage: Bool, hasPreviousPage: Bool, startCursor: String?, endCursor: String?, totalCount: Int) {
         self.hasNextPage = hasNextPage
         self.hasPreviousPage = hasPreviousPage

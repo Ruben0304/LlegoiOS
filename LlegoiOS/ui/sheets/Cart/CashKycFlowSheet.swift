@@ -131,7 +131,6 @@ final class CashKycFlowViewModel: ObservableObject {
                     identityDocumentFrontBase64: documentData.base64EncodedString(),
                     selfieLiveBase64: selfieData.base64EncodedString(),
                     deviceContext: buildDeviceContext(),
-                    transactionContext: buildTransactionContext(),
                     jwt: jwt
                 )
                 currentVerificationId = result.verificationId
@@ -339,18 +338,6 @@ final class CashKycFlowViewModel: ObservableObject {
             "ipHash": ipHash,
             "appVersion": "\(appVersion) (\(buildNumber))",
             "os": "iOS \(UIDevice.current.systemVersion)",
-        ]
-    }
-
-    private func buildTransactionContext() -> [String: Any] {
-        let formatter = ISO8601DateFormatter()
-        return [
-            "orderId": context.orderId,
-            "paymentAttemptId": context.paymentAttempt.id,
-            "currency": context.paymentAttempt.currency,
-            "totalAmount": context.paymentAttempt.totalAmount,
-            "paymentMethod": "cash",
-            "timestamp": formatter.string(from: Date()),
         ]
     }
 }

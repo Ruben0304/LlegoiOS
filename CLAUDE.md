@@ -4,10 +4,9 @@ Aplicación de delivery y e-commerce construida con SwiftUI que conecta usuarios
 
 ## 📋 Stack Tecnológico
 
-- **Framework**: SwiftUI (iOS 15+)
+- **Framework**: SwiftUI (iOS 18+)
 - **Lenguaje**: Swift 5.9+
-- **API Cliente**: Apollo iOS 2.4.0 (upstream, versión exacta) (GraphQL)
-- **Cache**: SQLite (ApolloSQLite)
+- **API Cliente**: LlegoShared (Kotlin Multiplatform, repo aparte): GraphQL, modelos y reglas
 - **Pagos**: Stripe iOS SDK
 - **Backend**: GraphQL API (Railway)
 
@@ -22,7 +21,7 @@ ViewModel (@MainActor)
   ↓
 Repository
   ↓
-ApolloClient → GraphQL Backend
+SharedApi → LlegoShared (Kotlin) → GraphQL Backend
 ```
 
 ## 📁 Estructura del Proyecto
@@ -31,12 +30,8 @@ ApolloClient → GraphQL Backend
 LlegoiOS/
 ├── iOSApp.swift                    # Entry point
 ├── ContentView.swift               # Main TabView navigation
-├── GraphQL/                        # Apollo generated code
-│   ├── Schema/
-│   └── Operations/
 ├── network/                        # Network layer
-│   ├── ApolloClientManager.swift
-│   ├── ApolloInterceptors.swift
+│   ├── SharedApi.swift            # Puente con LlegoShared: URL base, token y errores
 │   └── StripeConfig.swift
 ├── helpers/                        # Shared utilities
 │   ├── AuthManager.swift          # Authentication state (@MainActor)
@@ -90,17 +85,11 @@ LlegoiOS/
 │       └── shapes/
 └── resources/                      # Static assets
 
-Archivos raíz:
-├── schema.graphqls                 # GraphQL schema
-├── apollo-codegen-config.json      # Apollo CLI config
-├── *.graphql                       # GraphQL operations
-└── apollo-ios-cli                  # Code generation CLI
 ```
 
 ## 📚 Documentación Detallada
 
 ### Configuración y Setup
-- **[GraphQL Setup](docs/GRAPHQL_SETUP.md)** - Apollo iOS, schema, queries, code generation
 - **[Concurrency Patterns](docs/CONCURRENCY_PATTERNS.md)** - Main Actor, Task, Sendable
 
 ### Arquitectura y Patrones
@@ -117,20 +106,8 @@ Archivos raíz:
    - `[NombrePantalla]ViewModel.swift`
    - `[NombrePantalla]Repository.swift` (si necesita datos)
 3. **Query GraphQL** (si necesario):
-   - Crear archivo `.graphql` en raíz
-   - Ejecutar: `./apollo-ios-cli generate`
+   - Añadirla en LlegoShared (`.graphql` + función en su `*Api` + test) y regenerar con `scripts/build-shared.sh`
 4. **Implementar patrón MVVM** (ver [MVVM_REPOSITORY_PATTERN.md](docs/MVVM_REPOSITORY_PATTERN.md))
-
-### Generar Código Apollo
-
-```bash
-# Desde la raíz del proyecto
-./apollo-ios-cli generate
-```
-
-Ejecutar cada vez que:
-- Creas/modificas archivos `.graphql`
-- Actualizas `schema.graphqls`
 
 ## 🎨 Sistema de Diseño
 
@@ -177,26 +154,18 @@ Sin `import Combine`, el compilador mostrará errores como:
 - "Type does not conform to protocol 'ObservableObject'"
 - "Initializer 'init(wrappedValue:)' is not available due to missing import of defining module 'Combine'"
 
-### 3. Main Actor en Repositories
-⚠️ **IMPORTANTE**: Acceder a `@MainActor` managers desde Repositories
+### 3. Llamadas a LlegoShared desde Repositories
+`SharedApi` aporta el token, convierte los fallos en errores y limpia la sesión si caducó:
 
 ```swift
-// ✅ Correcto
-func fetchData(completion: @escaping @Sendable (Result<Data, Error>) -> Void) {
-    let client = apolloClient
-
-    Task { @MainActor in
-        let jwt = AuthManager.shared.getAccessToken()
-        let branchType = BranchTypeManager.shared.selectedType.rawValue
-
-        client.fetch(query: query) { result in
-            // ...
-        }
+func fetchData(id: String, completion: @escaping @Sendable (Result<[Item], Error>) -> Void) {
+    SharedApi.deliver(to: completion) {
+        try await SharedApi.optionallyAuthenticated { jwt, tokenType in
+            try await Api.shared.fetchItems(accessToken: jwt, tokenType: tokenType, id: id)
+        }.items.map(Item.init(shared:))
     }
 }
 ```
-
-Ver [CONCURRENCY_PATTERNS.md](docs/CONCURRENCY_PATTERNS.md) para detalles completos.
 
 ### 4. PKPaymentAuthorizationControllerDelegate y Concurrencia
 ⚠️ **IMPORTANTE**: Implementar delegate methods sin `nonisolated` en `@MainActor` ViewModels
@@ -266,38 +235,38 @@ Ver `PaymentManager.swift` como referencia.
 
 ## 🌐 Backend
 
-- **URL**: `https://llegobackend-production.up.railway.app/graphql`
-- **Schema**: Ver `schema.graphqls`
-- **Queries**: Ver archivos `*.graphql` en raíz
+- **URL**: `https://llego-dev.suncarsrl.com/graphql`
+- **Schema y queries**: en LlegoShared, `shared/src/commonMain/graphql/`
 
 ## 📦 Dependencias
 
 Instaladas via SPM (Swift Package Manager):
-- Apollo iOS 2.4.0 (upstream, versión exacta)
-- ApolloAPI
-- ApolloSQLite
 - Lottie iOS
 - Stripe iOS SDK
 
+## 🧩 LlegoShared (lógica compartida en Kotlin)
+
+Toda la red GraphQL, sus modelos y las reglas comunes con Android viven en el repo `LlegoShared` (`../LlegoShared`) y entra como
+paquete Swift local (`LlegoSharedLibrary`). `models/SharedOrderBridge.swift` es el puente con SwiftUI.
+Plan de migración: `LlegoShared/docs/PLAN_MIGRACION.md`.
+
+- El esquema de Xcode ejecuta `scripts/build-shared.sh` antes de cada build con la configuración de la app
+  (Debug o Release) y copia el resultado a `LlegoShared/shared/SwiftPackage/Current`. Un Archive lleva Release.
+- En un checkout nuevo ejecútalo una vez a mano (`scripts/build-shared.sh`): Xcode resuelve el paquete antes de
+  la acción previa. Requiere JDK 21.
+- Cada archivo que use miembros de esos tipos necesita `import LlegoShared`; los `switch` sobre sus enums
+  necesitan `@unknown default`.
+- CI: `ios-tests.yml` clona `brianmojena/LlegoShared` con el secreto `LLEGO_SHARED_TOKEN`.
+
 ## 🐛 Troubleshooting
 
-### Regenerar código Apollo
+### Xcode no encuentra `LlegoShared`
 ```bash
-rm -rf LlegoiOS/GraphQL/Operations
-./apollo-ios-cli generate
-# Xcode: Product → Clean Build Folder (Cmd+Shift+K)
-```
-
-### Actualizar schema
-```bash
-npx --yes @apollo/rover graph introspect \
-  https://llegobackend-production.up.railway.app/graphql \
-  > schema.graphqls
+scripts/build-shared.sh   # genera el paquete Swift en ../LlegoShared
 ```
 
 ## 📖 Recursos
 
-- [Apollo iOS Docs](https://www.apollographql.com/docs/ios/)
 - [SwiftUI Docs](https://developer.apple.com/documentation/swiftui)
 - [Stripe iOS SDK](https://stripe.com/docs/payments/accept-a-payment?platform=ios)
 
@@ -305,40 +274,6 @@ npx --yes @apollo/rover graph introspect \
 
 **Última actualización**: Enero 2025
 
-## Contrato GraphQL con el backend (CI)
+## Contrato GraphQL con el backend
 
-Las operaciones GraphQL de LlegoiOS son texto: si el backend renombra o quita un campo, o si
-la app pide uno que no existe, el compilador no se entera y falla en el dispositivo del
-usuario. Por eso el CI valida las operaciones contra el schema **real de producción**.
-
-- **Qué comprueba.** `scripts/ci/validate_graphql_contract.py` descarga por introspección el
-  schema de `https://llegobackend-production.up.railway.app/graphql` y valida todas las
-  operaciones del repo:
-  - los `.graphql` de la raíz y de `graphql/`, con fragments compartidos entre archivos;
-  - las queries crudas en cadenas `"""` de Swift (`PaymentRepository`, `CreateOrderRepository`, `ConversationalSearchRepository`, ...).
-
-  Termina con código 1 si alguna es inválida e indica operación, archivo, línea y motivo. `schema.graphqls` y el código generado por Apollo (`LlegoiOS/GraphQL`) se ignoran.
-- **Cuándo corre.** `.github/workflows/graphql-contract.yml`: en cada push a `main`, en cada
-  pull request y a diario (el backend puede cambiar sin que haya commits aquí). Solo usa
-  `ubuntu-latest`: no compila la app ni usa runners de macOS.
-- **En local** (hace falta Python 3.9+ y red):
-
-  ```bash
-  python3 -m pip install "graphql-core>=3.2,<3.3"
-  python3 scripts/ci/validate_graphql_contract.py                  # contra producción
-  LLEGO_GRAPHQL_URL=http://localhost:8000/graphql \
-    python3 scripts/ci/validate_graphql_contract.py                # contra un backend local
-  python3 scripts/ci/validate_graphql_contract.py --schema-file schema.graphqls  # sin red
-  ```
-
-  `-v` lista cada operación válida y `--strict` cuenta como error las operaciones que no se
-  pueden validar (las que se arman en tiempo de ejecución con interpolación, que se avisan
-  como "No validadas"). En el workflow, la variable de repositorio `LLEGO_GRAPHQL_URL`
-  (opcional) cambia el endpoint.
-- **Si falla.** `Cannot query field "x" on type "Y"` significa que producción no tiene ese
-  campo: o es nuevo y el backend aún no se ha desplegado (no publiques esta app hasta que
-  lo esté), o está mal escrito o ya se retiró (corrige la operación). Si falla en el
-  workflow diario sin cambios aquí, el backend cambió algo que esta app usa: avisa al equipo
-  del backend antes de que lo noten los usuarios.
-- El script es idéntico en todos los repos cliente (iOS, Android, Business, Mensajeros, web
-  y panel admin); si lo modificas, cópialo a los demás.
+Las operaciones se validan contra el schema del backend en el CI de LlegoShared (`graphql-contract.yml`).

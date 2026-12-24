@@ -6,6 +6,8 @@ import AVFoundation
 struct HomeView: View {
     // Global gradient state manager
     @StateObject private var gradientManager = GradientStateManager.shared
+    /// Origen de la transición de zoom hacia la IA: un punto invisible bajo el dedo.
+    @Namespace private var aiNamespace
 
     // Global branch type manager
     @StateObject private var branchTypeManager = BranchTypeManager.shared
@@ -280,7 +282,7 @@ struct HomeView: View {
                                         .contentShape(Rectangle())
                                 }
                                 .accessibilityLabel("Modelo anterior")
-                                .glassEffect(.regular.interactive(), in: .circle)
+                                .buttonStyle(.llegoGlass(padded: false))
                             } else {
                                 Button(action: previousModel) {
                                     Image(systemName: "chevron.left")
@@ -321,7 +323,7 @@ struct HomeView: View {
                                         .contentShape(Rectangle())
                                 }
                                 .accessibilityLabel("Modelo siguiente")
-                                .glassEffect(.regular.interactive(), in: .circle)
+                                .buttonStyle(.llegoGlass(padded: false))
                             } else {
                                 Button(action: nextModel) {
                                     Image(systemName: "chevron.right")
@@ -359,6 +361,13 @@ struct HomeView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     
+                    // La IA se abre con el zoom nativo desde donde se pulsó (y se cierra arrastrando hacia abajo).
+                    Color.clear
+                        .frame(width: 72, height: 72)
+                        .matchedTransitionSource(id: "ai-search", in: aiNamespace)
+                        .position(pressLocation)
+                        .allowsHitTesting(false)
+
                     // Spiral Animation Overlay - Posicionada donde se toca
                     if isPressing {
                         SpiralAnimationView(progress: pressProgress)
@@ -393,6 +402,7 @@ struct HomeView: View {
                 NavigationStack {
                     ConversationalSearchView(categoryIndex: currentIndex)
                 }
+                .navigationTransition(.zoom(sourceID: "ai-search", in: aiNamespace))
             }
             .fullScreenCover(isPresented: $showCart) {
                 CartView()

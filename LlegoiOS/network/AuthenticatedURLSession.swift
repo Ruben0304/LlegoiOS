@@ -14,21 +14,28 @@ enum AuthenticatedURLSession {
     }
 
     static func inspect(request: URLRequest, token: String?, generation: UUID, status: Int, data: Data) async {
-        if let token, SessionErrorPolicy.isBackend(request, baseURL: ApolloClientManager.baseURL),
+        if let token, SessionErrorPolicy.isBackend(request, baseURL: SharedApi.baseURL),
            SessionErrorPolicy.usesToken(token, request: request),
            SessionErrorPolicy.invalidatesSession(status: status, data: data) {
-            await MainActor.run {
-                guard SessionErrorPolicy.isCurrent(token: token, generation: generation,
-                    currentToken: AuthManager.shared.getAccessToken(),
-                    currentGeneration: AuthManager.shared.sessionGeneration) else { return }
-                AuthManager.shared.signOut()
-                OrderManager.shared.stopOrder()
-                ProfileLocalCache.clear()
-                FavoritesManager.shared.clearFavorites()
-                CartManager.shared.clearCart()
-                UserLocationManager.shared.clearLocation()
-                ApolloClientManager.shared.clearDataCache()
-            }
+            await invalidateSession(token: token, generation: generation)
+        }
+    }
+
+    /// Cierra la sesión y limpia el estado local si `token`/`generation` siguen siendo los vigentes.
+    /// Lo usan tanto las llamadas REST como las que hace LlegoShared (Kotlin),
+    /// que informan `sessionInvalidated` en vez de pasar por este interceptor.
+    static func invalidateSession(token: String, generation: UUID) async {
+        await MainActor.run {
+            guard SessionErrorPolicy.isCurrent(token: token, generation: generation,
+                currentToken: AuthManager.shared.getAccessToken(),
+                currentGeneration: AuthManager.shared.sessionGeneration) else { return }
+            AuthManager.shared.signOut()
+            OrderManager.shared.stopOrder()
+            ProfileLocalCache.clear()
+            FavoritesManager.shared.clearFavorites()
+            CartManager.shared.clearCart()
+            UserLocationManager.shared.clearLocation()
+            SharedApi.clearCache()
         }
     }
 }

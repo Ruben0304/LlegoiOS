@@ -1,6 +1,7 @@
 import Combine
 import CoreLocation
 import Foundation
+import LlegoShared
 
 @MainActor
 final class OrderTrackingViewModel: ObservableObject {

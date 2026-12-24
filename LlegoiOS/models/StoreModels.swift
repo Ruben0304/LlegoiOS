@@ -1,3 +1,5 @@
+import ExportedKotlinPackages
+import LlegoShared
 import SwiftUI
 
 func firstNonEmptyURL(_ candidates: String?...) -> String? {
@@ -168,6 +170,32 @@ struct BranchProductGraphQL: Identifiable, Sendable {
     let price: Double
     let currency: String
     let imageUrl: String
+}
+
+// MARK: - Desde LlegoShared
+
+extension CoordinatesGraphQL {
+    init(shared location: ExportedKotlinPackages.cu.llego.shared.orders.GeoPoint?) {
+        self.init(type: "Point", coordinates: location.map { [$0.longitude, $0.latitude] } ?? [])
+    }
+}
+
+extension BranchGraphQL {
+    init(shared branch: ExportedKotlinPackages.cu.llego.shared.catalog.Branch) {
+        self.init(
+            id: branch.id, businessId: branch.businessId, name: branch.name, address: branch.address ?? "",
+            coordinates: CoordinatesGraphQL(shared: branch.location), phone: branch.phone,
+            status: branch.status ?? "",
+            avatarUrl: branch.avatarUrl, avatarUrlBaja: branch.avatarUrlBaja, avatarUrlAlta: branch.avatarUrlAlta,
+            coverUrl: branch.coverUrl, coverUrlBaja: branch.coverUrlBaja, coverUrlAlta: branch.coverUrlAlta,
+            deliveryRadius: branch.deliveryRadius, facilities: nil, createdAt: "",
+            schedule: branch.schedule.map(BranchSchedule.init(shared:)),
+            products: branch.products.map {
+                BranchProductGraphQL(
+                    id: $0.id, name: $0.name, price: $0.price, currency: $0.currency, imageUrl: $0.imageUrl)
+            },
+            catalogOnly: branch.catalogOnly, acceptingOrders: branch.acceptingOrders)
+    }
 }
 
 // MARK: - Story Models

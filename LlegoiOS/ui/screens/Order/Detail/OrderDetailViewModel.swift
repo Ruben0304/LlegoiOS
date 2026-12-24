@@ -2,6 +2,7 @@ import os
 import Combine
 import Foundation
 import UIKit
+import LlegoShared
 
 @MainActor
 final class OrderDetailViewModel: ObservableObject {

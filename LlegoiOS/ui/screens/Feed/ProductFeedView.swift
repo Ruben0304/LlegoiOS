@@ -20,6 +20,8 @@ struct ProductFeedView: View {
     @State private var navigateToLogin = false
     /// El selector fijado se encoge en cuanto el feed empieza a scrollear.
     @State private var isSwitcherCompact = false
+    /// El título pasa de grande a la izquierda a pequeño en el centro al scrollear.
+    @State private var isTitleCollapsed = false
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -43,23 +45,18 @@ struct ProductFeedView: View {
                     }
                 }
             }
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                // "Para ti" al lado izquierdo
+                // Dos títulos en la barra del sistema: el grande (izquierda) se funde con el pequeño
+                // (centro) al scrollear. El blur degradado de debajo lo pone iOS en el borde del scroll.
                 if #available(iOS 26.0, *) {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Text(appModeManager.isSimple ? "Inicio" : "Explorar")
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundColor(Color.adaptiveOnBackground(colorScheme))
-                            .fixedSize()
-                    }
-                    .sharedBackgroundVisibility(.hidden)
+                    ToolbarItem(placement: .navigationBarLeading) { largeFeedTitle }
+                        .sharedBackgroundVisibility(.hidden)
+                    ToolbarItem(placement: .principal) { smallFeedTitle }
+                        .sharedBackgroundVisibility(.hidden)
                 } else {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Text(appModeManager.isSimple ? "Inicio" : "Explorar")
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundColor(Color.adaptiveOnBackground(colorScheme))
-                            .fixedSize()
-                    }
+                    ToolbarItem(placement: .navigationBarLeading) { largeFeedTitle }
+                    ToolbarItem(placement: .principal) { smallFeedTitle }
                 }
 
                 // Botón de favoritos
@@ -161,6 +158,37 @@ struct ProductFeedView: View {
         }
     }
 
+    // MARK: - Título y desvanecido superior
+
+    private var feedTitleText: String { appModeManager.isSimple ? "Inicio" : "Explorar" }
+
+    private var largeFeedTitle: some View {
+        Text(feedTitleText)
+            .font(.system(size: 22, weight: .semibold))
+            .foregroundColor(Color.adaptiveOnBackground(colorScheme))
+            .fixedSize()
+            .opacity(isTitleCollapsed ? 0 : 1)
+            .scaleEffect(isTitleCollapsed ? 0.7 : 1, anchor: .leading)
+            .blur(radius: isTitleCollapsed ? 4 : 0)
+            .animation(.spring(response: 0.4, dampingFraction: 0.86), value: isTitleCollapsed)
+            .accessibilityHidden(isTitleCollapsed)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var smallFeedTitle: some View {
+        Text(feedTitleText)
+            .font(.system(size: 15, weight: .semibold, design: .rounded))
+            .tracking(0.3)
+            .foregroundColor(Color.adaptiveOnBackground(colorScheme))
+            .fixedSize()
+            .opacity(isTitleCollapsed ? 1 : 0)
+            .scaleEffect(isTitleCollapsed ? 1 : 1.35)
+            .blur(radius: isTitleCollapsed ? 0 : 4)
+            .animation(.spring(response: 0.4, dampingFraction: 0.86), value: isTitleCollapsed)
+            .accessibilityHidden(!isTitleCollapsed)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     // MARK: - Feed Gradient Background
     private var feedGradientBackground: some View {
         let palette = gradientManager.getCurrentGradientPalette()
@@ -234,6 +262,8 @@ struct ProductFeedView: View {
             }
         }
         .modifier(FeedScrollCollapseModifier(isCompact: $isSwitcherCompact))
+        .modifier(FeedTitleCollapseModifier(isCollapsed: $isTitleCollapsed))
+        .modifier(SoftTopScrollEdge())
         .refreshable { await refreshFeed() }
     }
 
@@ -1533,6 +1563,21 @@ private struct FeedScrollCollapseModifier: ViewModifier {
     }
 }
 
+/// Marca cuándo el feed ya no está arriba del todo. El título no cambia el tamaño del scroll, así que
+/// no hay bucle y basta un solo umbral.
+private struct FeedTitleCollapseModifier: ViewModifier {
+    @Binding var isCollapsed: Bool
+
+    func body(content: Content) -> some View {
+        content.onScrollGeometryChange(for: Bool.self) { geometry in
+            let offset = geometry.contentOffset.y + geometry.contentInsets.top
+            return offset > 14
+        } action: { _, scrolled in
+            if scrolled != isCollapsed { isCollapsed = scrolled }
+        }
+    }
+}
+
 private struct GlassProminentButtonModifier: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
@@ -1943,4 +1988,17 @@ struct ExplorarProductCard: View {
 
 #Preview {
     ProductFeedView()
+}
+
+
+/// El borde de scroll por defecto de iOS 26 acaba en una línea nítida bajo la barra; el estilo suave
+/// desvanece el blur de forma gradual.
+struct SoftTopScrollEdge: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.soft, for: .top)
+        } else {
+            content
+        }
+    }
 }

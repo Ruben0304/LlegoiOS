@@ -1,23 +1,40 @@
 import SwiftUI
 
-/// The checkout keeps a stable Llego palette as product categories change.
+/// El carrito toma el color de la sección que se está explorando (restaurantes, dulcería…):
+/// todo deriva de `accent`, mezclado con negro o blanco para mantener el contraste.
+@MainActor
 enum CartStyle {
+    static var accent: Color { GradientStateManager.shared.currentAccentColor }
+
+    /// Texto e iconos de énfasis.
     static func ink(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? .llegoAccent : .llegoPrimary
+        scheme == .dark ? accent.mix(with: .white, by: 0.3) : accent.mix(with: .black, by: 0.55)
+    }
+
+    /// Fondo de los botones principales (llevan texto blanco).
+    static func primary(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? accent.mix(with: .black, by: 0.2) : accent.mix(with: .black, by: 0.3)
+    }
+
+    /// Color del icono sobre un fondo `ink`.
+    static func onInk(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? .black.opacity(0.8) : .white
     }
 
     static func background(_ scheme: ColorScheme) -> Color {
         scheme == .dark
-            ? Color(red: 0.065, green: 0.085, blue: 0.08)
-            : Color(red: 0.965, green: 0.965, blue: 0.945)
+            ? Color(red: 0.065, green: 0.085, blue: 0.08).mix(with: accent, by: 0.10)
+            : Color(red: 0.965, green: 0.965, blue: 0.945).mix(with: accent, by: 0.07)
     }
 
     static func surface(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.105, green: 0.13, blue: 0.12) : .white
+        scheme == .dark
+            ? Color(red: 0.105, green: 0.13, blue: 0.12).mix(with: accent, by: 0.08)
+            : .white
     }
 
     static func inset(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? .white.opacity(0.055) : .llegoPrimary.opacity(0.045)
+        scheme == .dark ? .white.opacity(0.055) : accent.opacity(0.09)
     }
 }
 
@@ -87,7 +104,7 @@ struct CartHeroHeader: View {
             if !typeSize.isAccessibilitySize {
                 ZStack(alignment: .topTrailing) {
                     RoundedRectangle(cornerRadius: 26)
-                        .fill(Color.llegoAccent.opacity(scheme == .dark ? 0.14 : 0.45))
+                        .fill(CartStyle.accent.opacity(scheme == .dark ? 0.18 : 0.30))
                         .frame(width: 82, height: 90)
                         .rotationEffect(.degrees(-8))
                     Image(systemName: "bag.fill")
@@ -188,10 +205,10 @@ struct CartCheckoutDock: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 17)
                 .frame(maxWidth: .infinity, minHeight: 56)
-                .background(Color.llegoPrimary, in: RoundedRectangle(cornerRadius: 19))
+                .background(CartStyle.primary(scheme), in: RoundedRectangle(cornerRadius: 19))
                 .overlay {
                     RoundedRectangle(cornerRadius: 19)
-                        .strokeBorder(Color.llegoAccent.opacity(0.2), lineWidth: 1)
+                        .strokeBorder(CartStyle.accent.opacity(0.25), lineWidth: 1)
                 }
             }
             .buttonStyle(.plain)

@@ -1,4 +1,3 @@
-import Apollo
 import Combine
 import Foundation
 import XCTest
@@ -102,8 +101,7 @@ final class SearchRepositoryTests: XCTestCase {
         let session = SearchFixtureSession(cartBranches: [:])
         let model = try await search("limonada", session: session, cartManager: makeCart([]))
         defer { model.cancelCurrentSearch() }
-        let operations = await session.requestOperations
-        XCTAssertFalse(operations.contains("GetProductsByIds"))
+        XCTAssertFalse(session.didLookUpCart)
         XCTAssertTrue(model.cartSearchSuggestions.isEmpty)
     }
 
@@ -152,9 +150,8 @@ final class SearchRepositoryTests: XCTestCase {
         XCTAssertTrue(model.isShowingCombinationResults)
         XCTAssertEqual(model.combinationIntentResults.map(\.intent), ["pizza", "batido"])
         XCTAssertEqual(model.searchCombinations.first?.products.map(\.name), ["Pizza Margarita", "Batido de fresa"])
-        let queries = await session.requestVariables.compactMap { $0["query"] }
-        XCTAssertTrue(queries.contains("pizza"))
-        XCTAssertTrue(queries.contains("batido"))
+        XCTAssertTrue(session.queries.contains("pizza"))
+        XCTAssertTrue(session.queries.contains("batido"))
     }
 
     func testDescribedBatidoInOtherStoreIsShownSeparately() async throws {
@@ -203,10 +200,7 @@ final class SearchRepositoryTests: XCTestCase {
         return model
     }
 
-    func testMargaritaAndLemonadeSearchDoesNotInheritHomeCategory() async throws {
-        let previousType = BranchTypeManager.shared.selectedType
-        BranchTypeManager.shared.selectedType = .restaurante
-        defer { BranchTypeManager.shared.selectedType = previousType }
+    func testMargaritaAndLemonadeAreCombinedAtTheSameBranch() async throws {
         let session = SearchFixtureSession()
         let repository = repository(session: session)
 
@@ -219,28 +213,28 @@ final class SearchRepositoryTests: XCTestCase {
         XCTAssertEqual(combinations.count, 1)
         XCTAssertEqual(combinations.first?.products.map(\.name), ["Pizza Margarita", "Limonada frescura"])
         XCTAssertEqual(combinations.first?.totalPrice, 2340)
-        let requests = await session.requestVariables
-        XCTAssertEqual(requests.count, 2)
-        for variables in requests {
-            XCTAssertNil(variables["branchTipo"], "Global combination search must not inherit Home's filter")
-            XCTAssertNil(variables["jwt"], "Match the global SearchBoth delivery-radius behavior")
-        }
+        XCTAssertEqual(session.queries, ["pizza margarita", "limonada"])
+    }
+
+    func testCombinationSearchReadsPagesUntilTheCursorRepeats() async throws {
+        let session = SearchFixtureSession(endlessCursor: "c1")
+        let page = try await repository(session: session).searchCombinationCandidates(query: "pizza")
+        XCTAssertEqual(session.queries.count, 2)
+        XCTAssertEqual(page.candidates.count, 2)
+        XCTAssertTrue(page.didReachPageLimit)
     }
 
     private func repository(session: SearchFixtureSession) -> SearchRepository {
-        let store = ApolloStore(cache: InMemoryNormalizedCache())
-        let transport = RequestChainNetworkTransport(
-            urlSession: session, interceptorProvider: DefaultInterceptorProvider.shared,
-            store: store, endpointURL: URL(string: "https://search-fixture.invalid/graphql")!)
-        return SearchRepository(apolloClient: ApolloClient(networkTransport: transport, store: store))
+        SearchRepository(network: session)
     }
 }
 
-/// Exercises serialization, Apollo parsing, repository mapping and matching,
-/// without making network requests or depending on production catalog changes.
-private actor SearchFixtureSession: ApolloURLSession {
-    private(set) var requestVariables: [[String: String]] = []
-    private(set) var requestOperations: [String] = []
+/// Catálogo falso: ejercita el repositorio, las combinaciones y el ViewModel sin red. El mapeo de las
+/// respuestas se prueba en LlegoShared.
+@MainActor
+private final class SearchFixtureSession: SearchNetwork {
+    private(set) var queries: [String] = []
+    private(set) var didLookUpCart = false
     let secondTerm: String
     let secondName: String
     let secondDescription: String
@@ -251,13 +245,14 @@ private actor SearchFixtureSession: ApolloURLSession {
     let cartCatalogOnly: Bool
     let alternativePizzaName: String?
     let pausedBranchIds: Set<String>
+    let endlessCursor: String?
 
     init(
         secondTerm: String = "limonada", secondName: String = "Limonada frescura",
         secondDescription: String = "Limonada natural", firstName: String = "Pizza Margarita",
         sameBranch: Bool = true, cartBranches: [String: String]? = nil,
         cartLookupFails: Bool = false, cartCatalogOnly: Bool = false,
-        alternativePizzaName: String? = nil, pausedBranchIds: Set<String> = []
+        alternativePizzaName: String? = nil, pausedBranchIds: Set<String> = [], endlessCursor: String? = nil
     ) {
         self.secondTerm = secondTerm
         self.secondName = secondName
@@ -269,106 +264,65 @@ private actor SearchFixtureSession: ApolloURLSession {
         self.cartCatalogOnly = cartCatalogOnly
         self.alternativePizzaName = alternativePizzaName
         self.pausedBranchIds = pausedBranchIds
+        self.endlessCursor = endlessCursor
     }
 
-    func chunks(for request: URLRequest) async throws -> (any AsyncChunkSequence, URLResponse) {
-        let payload = try XCTUnwrap(request.httpBody)
-        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: payload) as? [String: Any])
-        let variables = try XCTUnwrap(body["variables"] as? [String: Any])
-        requestVariables.append(variables.mapValues { String(describing: $0) })
-        let operation = body["operationName"] as? String ?? ""
-        requestOperations.append(operation)
-        let query = variables["query"] as? String ?? ""
-        if let cartBranches, operation == "GetProductsByIds" {
-            if cartLookupFails {
-                return try response(for: request, result: ["errors": [["message": "Cart lookup failed"]]])
-            }
-            let ids = variables["ids"] as? [String] ?? []
-            let products = ids.compactMap { id -> [String: Any]? in
-                guard let branchId = cartBranches[id] else { return nil }
-                return cartProduct(id: id, branchId: branchId,
-                                   name: id == "pizza" ? firstName : "Limonada frescura")
-            }
-            return try response(for: request, result: ["data": ["productsByIds": products]])
+    func products(ids: [String]) async throws -> [SearchCombinationCandidate] {
+        didLookUpCart = true
+        if cartLookupFails { throw NSError(domain: "GraphQL", code: -1) }
+        return ids.compactMap { id in
+            guard let branchId = cartBranches?[id] else { return nil }
+            return cartProduct(id: id, branchId: branchId, name: id == "pizza" ? firstName : "Limonada frescura")
         }
-        if cartBranches != nil, operation == "GetBranchProductsForAI" {
-            let products = [
-                cartProduct(id: "pizza", branchId: "same-branch", name: firstName),
-                cartProduct(id: "local-lemonade", branchId: "same-branch", name: "Limonada frescura"),
-                cartProduct(id: "unavailable-lemonade", branchId: "same-branch", name: "Limonada fría", available: false),
-                cartProduct(id: "other-lemonade", branchId: "other-branch", name: "Limonada de otro local")
-            ]
-            return try response(for: request, result: ["data": ["productsFromSameBranch": products]])
-        }
-        if cartBranches != nil, operation == "GetBranchDetail" {
-            return try response(for: request, result: ["data": ["branch": branchFixture(id: variables["id"] as? String ?? "same-branch")]])
-        }
-        if operation == "GetBranchDetail" {
-            return try response(for: request, result: ["data": ["branch": NSNull()]])
-        }
-        let isPizza = !query.localizedCaseInsensitiveContains(secondTerm)
-        let product: [String: Any] = [
-            "__typename": "ScoredProductType", "id": isPizza ? "pizza" : "lemonade",
-            "branchId": (isPizza && alternativePizzaName == nil) || sameBranch ? "same-branch" : "other-branch",
-            "name": isPizza ? (alternativePizzaName ?? firstName) : secondName,
-            "description": isPizza ? "Pizza con tomate, queso y albahaca" : secondDescription,
-            "weight": "", "price": isPizza ? 1640.0 : 700.0, "currency": "CUP",
-            "imageUrlBaja": "", "availability": true, "createdAt": "2026-01-01T00:00:00Z",
-            "distanceKm": NSNull(), "score": 0.175, "categoryId": NSNull(), "category": NSNull(),
-            "business": ["__typename": "BusinessType", "id": "business", "name": "Restaurante",
-                         "avatarUrl": NSNull(), "avatarUrlBaja": NSNull(), "avatarUrlAlta": NSNull()]
+    }
+
+    func sameBranchProducts(productId: String, limit: Int) async throws -> [SearchCombinationCandidate] {
+        [
+            cartProduct(id: "pizza", branchId: "same-branch", name: firstName),
+            cartProduct(id: "local-lemonade", branchId: "same-branch", name: "Limonada frescura"),
+            cartProduct(id: "unavailable-lemonade", branchId: "same-branch", name: "Limonada fría", available: false),
+            cartProduct(id: "other-lemonade", branchId: "other-branch", name: "Limonada de otro local")
         ]
-        // The production regression returned an empty connection when this
-        // unrelated Home filter was supplied, even for these available items.
-        let filtered = variables["branchTipo"] != nil
-        let edges: [[String: Any]] = filtered ? [] : [[
-            "__typename": "ProductEdge", "cursor": "last", "node": product
-        ]]
-        let result: [String: Any] = ["data": ["searchProducts": [
-            "__typename": "ProductConnection", "edges": edges,
-            "pageInfo": ["__typename": "PageInfo", "hasNextPage": false,
-                         "hasPreviousPage": false, "startCursor": NSNull(),
-                         "endCursor": NSNull(), "totalCount": edges.count]
-        ], "searchBranches": ["__typename": "BranchConnection", "edges": []]]]
-        return try response(for: request, result: result)
     }
 
-    private func cartProduct(id: String, branchId: String, name: String, available: Bool = true) -> [String: Any] {
-        ["__typename": "ProductType", "id": id, "branchId": branchId, "name": name,
-         "description": name, "weight": "", "price": 700.0, "currency": "CUP",
-         "convertedPrice": NSNull(), "convertedCurrency": NSNull(), "exchangeRate": NSNull(),
-         "imageUrlMuyBaja": "", "imageUrlBaja": "", "availability": available,
-         "business": ["__typename": "BusinessType", "name": "Restaurante"]]
+    func branch(id: String) async throws -> SearchRepository.CombinationBranch? {
+        guard cartBranches != nil else { return nil }
+        return .init(
+            name: "Restaurante · Calle 1", catalogOnly: cartCatalogOnly,
+            acceptingOrders: !pausedBranchIds.contains(id))
     }
 
-    private func branchFixture(id: String) -> [String: Any] {
-        ["__typename": "BranchType", "id": id, "businessId": "business", "name": "Restaurante",
-         "acceptsQvapay": false, "acceptsZelle": false, "qvapayUsername": NSNull(), "zelleEmail": NSNull(),
-         "address": "Calle 1", "coordinates": ["__typename": "CoordinatesType", "type": "Point", "coordinates": [-82.0, 23.0]],
-         "phone": "", "status": "ACTIVE", "avatarUrl": NSNull(), "avatarUrlBaja": NSNull(), "avatarUrlAlta": NSNull(),
-         "coverUrl": NSNull(), "coverUrlBaja": NSNull(), "coverUrlAlta": NSNull(), "deliveryRadius": 5.0,
-         "acceptedCurrency": "CUP", "exchangeRate": 1,
-         "schedule": ["__typename": "BranchScheduleType", "days": [], "temporaryStatus": NSNull()],
-         "catalogOnly": cartCatalogOnly, "acceptingOrders": !pausedBranchIds.contains(id),
-         "createdAt": "2026-01-01T00:00:00Z", "showcases": []]
+    func searchProducts(query: String, first: Int32, after: String?) async throws -> SearchProductsPage {
+        queries.append(query)
+        return SearchProductsPage(
+            candidates: [match(query)], hasNextPage: endlessCursor != nil, endCursor: endlessCursor)
     }
 
-    private func response(for request: URLRequest, result: [String: Any]) throws -> (any AsyncChunkSequence, URLResponse) {
-        let data = try JSONSerialization.data(withJSONObject: result)
-        let response = try XCTUnwrap(HTTPURLResponse(
-            url: try XCTUnwrap(request.url), statusCode: 200, httpVersion: nil,
-            headerFields: ["Content-Type": "application/json"]))
-        return (SearchFixtureChunks(data: data), response)
+    func searchBoth(query: String) async throws -> ([Product], [StoreWithCoordinates], [String: [ProductGraphQL]]) {
+        let product = match(query)
+        return (
+            [Product(id: product.id, name: product.name, shop: product.businessName, weight: "",
+                     price: "\(product.price) \(product.currency)", imageUrl: "")],
+            [], [:]
+        )
     }
-}
 
-private struct SearchFixtureChunks: AsyncChunkSequence {
-    let data: Data
+    private func match(_ query: String) -> SearchCombinationCandidate {
+        let isPizza = !query.localizedCaseInsensitiveContains(secondTerm)
+        return SearchCombinationCandidate(
+            id: isPizza ? "pizza" : "lemonade",
+            branchId: (isPizza && alternativePizzaName == nil) || sameBranch ? "same-branch" : "other-branch",
+            branchName: "Restaurante", businessName: "Restaurante",
+            name: isPizza ? (alternativePizzaName ?? firstName) : secondName,
+            description: isPizza ? "Pizza con tomate, queso y albahaca" : secondDescription,
+            price: isPizza ? 1640 : 700, currency: "CUP", imageUrl: "", availability: true)
+    }
 
-    func makeAsyncIterator() -> AsyncStream<Data>.Iterator {
-        AsyncStream<Data> { continuation in
-            continuation.yield(data)
-            continuation.finish()
-        }.makeAsyncIterator()
+    private func cartProduct(
+        id: String, branchId: String, name: String, available: Bool = true
+    ) -> SearchCombinationCandidate {
+        SearchCombinationCandidate(
+            id: id, branchId: branchId, branchName: "Restaurante", businessName: "Restaurante", name: name,
+            description: name, price: 700, currency: "CUP", imageUrl: "", availability: available)
     }
 }

@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import LlegoShared
 
 enum OrderListFilter: String, CaseIterable, Identifiable {
     case all
