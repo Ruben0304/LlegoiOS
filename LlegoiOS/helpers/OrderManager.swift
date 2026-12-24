@@ -4,6 +4,7 @@ import CoreLocation
 import Foundation
 import UIKit
 import UserNotifications
+import ExportedKotlinPackages
 import LlegoShared
 
 @MainActor
@@ -215,6 +216,15 @@ class OrderManager: ObservableObject {
         let savedAt: Date
     }
 
+    /// Copia inmutable de un cambio en vivo para cruzar al hilo principal.
+    private struct RealtimeEvent: Sendable {
+        let orderId: String
+        let status: OrderStatusEnum
+        let estimatedMinutes: Int?
+        let distanceKm: Double?
+        let deliveryPersonLocation: CLLocationCoordinate2D?
+    }
+
     private static let persistedActiveOrderKey = "order_manager.persisted_active_order"
 
     // Published properties
@@ -251,7 +261,6 @@ class OrderManager: ObservableObject {
     private var isFetchingTrackingSnapshot = false
     private var lifecycleCancellables = Set<AnyCancellable>()
     private let trackingRepository = OrderTrackingRepository()
-    private let realtimeClient = OrderTrackingRealtimeClient(baseURL: ApolloClientManager.baseURL)
 
     private init() {
         restorePersistedActiveOrderIfNeeded()
@@ -443,16 +452,10 @@ class OrderManager: ObservableObject {
                 guard let self else { return }
                 guard let jwt = AuthManager.shared.getAccessToken() else { return }
 
-                do {
-                    try await self.realtimeClient.streamOrderUpdates(orderId: orderId, jwt: jwt) {
-                        [weak self] event in
-                        await MainActor.run {
-                            self?.applyRealtimeEvent(event)
-                        }
-                    }
+                if let message = await self.listenToRealtimeUpdates(orderId: orderId, jwt: jwt) {
+                    print("⚠️ Subscription order-tracking desconectada: \(message)")
+                } else {
                     retryDelaySeconds = 5
-                } catch {
-                    print("⚠️ Subscription order-tracking desconectada: \(error.localizedDescription)")
                 }
 
                 guard !Task.isCancelled else { return }
@@ -467,6 +470,25 @@ class OrderManager: ObservableObject {
                 await self.refreshTrackingSnapshot(orderId: orderId)
                 try? await Task.sleep(nanoseconds: 6_000_000_000)
             }
+        }
+    }
+
+    /// Escucha hasta que la conexión termina. Devuelve el motivo si terminó por un error.
+    private func listenToRealtimeUpdates(orderId: String, jwt: String) async -> String? {
+        SharedApi.ensureConfigured()
+        do {
+            return try await ExportedKotlinPackages.cu.llego.shared.api.OrderTrackingStream.shared.listen(
+                accessToken: jwt, orderId: orderId
+            ) { @Sendable update in
+                // Kotlin avisa desde cualquier hilo: se copian los valores antes de saltar al principal.
+                let event = RealtimeEvent(
+                    orderId: update.orderId, status: update.status,
+                    estimatedMinutes: update.estimatedMinutes.map(Int.init), distanceKm: update.distanceKm,
+                    deliveryPersonLocation: update.courierLocation?.coordinate)
+                Task { @MainActor [weak self] in self?.applyRealtimeEvent(event) }
+            }.errorMessage
+        } catch {
+            return error.localizedDescription
         }
     }
 
@@ -579,11 +601,11 @@ class OrderManager: ObservableObject {
         }
     }
 
-    private func applyRealtimeEvent(_ event: OrderTrackingRealtimeEvent) {
+    private func applyRealtimeEvent(_ event: RealtimeEvent) {
         guard let existingOrder = currentOrder, existingOrder.id == event.orderId else { return }
 
-        if let coords = event.deliveryPersonCoordinates, coords.count >= 2 {
-            driverLocation = CLLocationCoordinate2D(latitude: coords[1], longitude: coords[0])
+        if let location = event.deliveryPersonLocation {
+            driverLocation = location
         }
         if let km = event.distanceKm {
             remainingDistanceMeters = max(0, km * 1000)
@@ -592,24 +614,17 @@ class OrderManager: ObservableObject {
             estimatedMinutesRemaining = estimated
         }
 
-        guard let statusRaw = event.statusRaw else {
-            updateLiveActivity(progress: progressValue(for: orderStatus))
-            return
-        }
-
-        let mappedStatus = mapRawStatusToDeliveryStatus(statusRaw, distanceKm: event.distanceKm)
-        let mappedOrderStatus = mapRawStatusToOrderStatus(statusRaw)
-        if let mappedOrderStatus {
+        // Un estado que esta versión no conoce no cambia lo que ve el cliente.
+        let mappedStatus = event.status == .unknown
+            ? orderStatus : mapGraphQLStatusToDeliveryStatus(event.status, distanceKm: event.distanceKm)
+        if event.status != .unknown {
             // El evento trae el estado técnico; se replica la regla de customerVisibleStatus
             // del backend (READY_FOR_PICKUP se muestra como ON_THE_WAY en envíos).
-            let visible: OrderStatusEnum = mappedOrderStatus == .readyForPickup ? .onTheWay : .unknown
+            let visible: OrderStatusEnum = event.status == .readyForPickup ? .onTheWay : .unknown
             backendStatus = .customerFacing(
-                status: mappedOrderStatus, visible: visible, isPickup: activeOrderIsPickup)
+                status: event.status, visible: visible, isPickup: activeOrderIsPickup)
         }
-        let progress = progressValue(
-            for: mappedOrderStatus ?? .unknown,
-            distanceKm: event.distanceKm
-        )
+        let progress = progressValue(for: event.status, distanceKm: event.distanceKm)
         if mappedStatus != orderStatus {
             orderStatus = mappedStatus
             currentOrder?.status = mappedStatus
@@ -629,25 +644,6 @@ class OrderManager: ObservableObject {
         updateLiveActivity(progress: progress)
         if mappedStatus != .delivered && mappedStatus != .cancelled {
             persistActiveOrderState()
-        }
-    }
-
-    private func progressValue(for status: DeliveryStatus) -> Double {
-        switch status {
-        case .idle, .pending:
-            return 0.05
-        case .confirmed:
-            return 0.2
-        case .preparing:
-            return 0.45
-        case .inTransit:
-            return 0.75
-        case .nearDestination:
-            return 0.9
-        case .delivered:
-            return 1.0
-        case .cancelled:
-            return 0.0
         }
     }
 
@@ -688,65 +684,6 @@ class OrderManager: ObservableObject {
             return .cancelled
         @unknown default:
             return .pending
-        }
-    }
-
-    private func mapRawStatusToDeliveryStatus(_ rawStatus: String, distanceKm: Double?)
-        -> DeliveryStatus
-    {
-        switch rawStatus.uppercased() {
-        case "PENDING_ACCEPTANCE", "AWAITING_DELIVERY_ACCEPTANCE", "PENDING_PAYMENT",
-            "PAYMENT_IN_PROGRESS", "MODIFIED_BY_STORE", "REJECTED_BY_STORE":
-            return .pending
-        case "ACCEPTED":
-            return .confirmed
-        case "PREPARING":
-            return .preparing
-        case "READY_FOR_PICKUP":
-            return .preparing
-        case "ON_THE_WAY":
-            if let distanceKm, distanceKm <= 0.35 {
-                return .nearDestination
-            }
-            return .inTransit
-        case "DELIVERED":
-            return .delivered
-        case "CANCELLED":
-            return .cancelled
-        default:
-            print("⚠️ Unknown realtime order status '\(rawStatus)' received")
-            return orderStatus
-        }
-    }
-
-    private func mapRawStatusToOrderStatus(_ rawStatus: String) -> OrderStatusEnum? {
-        switch rawStatus.uppercased() {
-        case "PENDING_ACCEPTANCE":
-            return .pendingAcceptance
-        case "AWAITING_DELIVERY_ACCEPTANCE":
-            return .awaitingDeliveryAcceptance
-        case "PENDING_PAYMENT":
-            return .pendingPayment
-        case "PAYMENT_IN_PROGRESS":
-            return .paymentInProgress
-        case "MODIFIED_BY_STORE":
-            return .modifiedByStore
-        case "REJECTED_BY_STORE":
-            return .rejectedByStore
-        case "ACCEPTED":
-            return .accepted
-        case "PREPARING":
-            return .preparing
-        case "READY_FOR_PICKUP":
-            return .readyForPickup
-        case "ON_THE_WAY":
-            return .onTheWay
-        case "DELIVERED":
-            return .delivered
-        case "CANCELLED":
-            return .cancelled
-        default:
-            return nil
         }
     }
 

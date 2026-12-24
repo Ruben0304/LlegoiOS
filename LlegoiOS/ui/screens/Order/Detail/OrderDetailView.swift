@@ -1271,8 +1271,8 @@ struct OrderDetailView: View {
             return "Pago fallido"
         case .cancelled:
             return "Pago cancelado"
-        @unknown default:
-            return "Pago pendiente"
+        default:
+            return "Pago sin datos"
         }
     }
 
@@ -1289,8 +1289,8 @@ struct OrderDetailView: View {
                 return ("Fallido", .red)
             case .cancelled:
                 return ("Cancelado", .gray)
-            @unknown default:
-                return ("Pendiente", .orange)
+            default:
+                return ("Sin datos", .gray)
             }
         }()
 

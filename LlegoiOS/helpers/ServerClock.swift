@@ -14,7 +14,7 @@ final class ServerClock {
     }
 
     func sync() async {
-        let url = URL(string: "\(ApolloClientManager.baseURL)/time")!
+        let url = URL(string: "\(SharedApi.baseURL)/time")!
         let requestedAt = Date()
 
         do {

@@ -29,7 +29,7 @@ class AvatarService {
         }
         
         // Crear URL
-        guard let url = URL(string: "\(ApolloClientManager.baseURL)/users/avatar") else {
+        guard let url = URL(string: "\(SharedApi.baseURL)/users/avatar") else {
             throw NSError(domain: "AvatarService", code: 400, userInfo: [NSLocalizedDescriptionKey: "URL inválida"])
         }
         

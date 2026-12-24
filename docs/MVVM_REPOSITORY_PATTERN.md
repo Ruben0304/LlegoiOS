@@ -1,5 +1,8 @@
 # MVVM + Repository Pattern
 
+> **Diciembre de 2026:** la red ya no usa Apollo iOS sino LlegoShared. Los ejemplos con `apolloClient` son históricos:
+> el patrón vigente está en [CLAUDE.md](../CLAUDE.md), «Llamadas a LlegoShared desde Repositories».
+
 Guía completa del patrón arquitectónico MVVM + Repository usado en LlegoiOS.
 
 ## Arquitectura
@@ -410,4 +413,3 @@ struct StoreDetailView: View {
 ## Referencias
 
 - [CONCURRENCY_PATTERNS.md](CONCURRENCY_PATTERNS.md) - Main Actor y Task
-- [GRAPHQL_SETUP.md](GRAPHQL_SETUP.md) - Apollo iOS setup

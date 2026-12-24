@@ -1,5 +1,6 @@
-import Apollo
+import ExportedKotlinPackages
 import Foundation
+import LlegoShared
 
 // MARK: - Feed Data Models
 
@@ -229,7 +230,6 @@ enum FeedSectionType: String {
 struct FeedResponse: Sendable {
     let sections: [FeedSection]
     let sectionDiagnostics: [FeedSectionDiagnostic]
-    let timestamp: String
     let hasMore: Bool
     let explorarHasMore: Bool
     // Paid creative sections (Destacados / Ofertas). Default keeps secondary
@@ -239,14 +239,12 @@ struct FeedResponse: Sendable {
     init(
         sections: [FeedSection],
         sectionDiagnostics: [FeedSectionDiagnostic],
-        timestamp: String,
         hasMore: Bool,
         explorarHasMore: Bool,
         creativeSections: [FeedCreativeSection] = []
     ) {
         self.sections = sections
         self.sectionDiagnostics = sectionDiagnostics
-        self.timestamp = timestamp
         self.hasMore = hasMore
         self.explorarHasMore = explorarHasMore
         self.creativeSections = creativeSections
@@ -319,22 +317,13 @@ struct FeedCombo: Identifiable, Hashable, Sendable {
     }
 }
 
-// MARK: - Legacy Feed Data (for backward compatibility with categories/stores)
-
-struct FeedData: Sendable {
-    let categories: [FeedCategory]
-    let stores: [FeedStore]
-    let featuredProducts: [FeedProduct]
-    let recentProducts: [FeedProduct]
-    let popularProducts: [FeedProduct]
-    let hasMoreProducts: Bool
-    let nextCursor: String?
-}
-
 // MARK: - Repository
 
+/// Feed principal. Las peticiones viven en LlegoShared (`FeedApi`); aquí solo se adaptan a los modelos de UI.
 @MainActor
 class ProductFeedRepository {
+    private typealias Api = ExportedKotlinPackages.cu.llego.shared.api.FeedApi
+
     // Request all known feed sections explicitly.
     private let allSections = [
         FeedSectionType.paraTi.rawValue,
@@ -348,417 +337,91 @@ class ProductFeedRepository {
         FeedSectionType.horaDelDia.rawValue,
     ]
 
-    // MARK: - Complete Feed API (Single Query Optimization)
+    private var branchType: String { BranchTypeManager.shared.selectedType.rawValue }
 
     /// Fetch complete feed data (feed sections, categories, stores, tutorials, combos) in a single GraphQL query
     func fetchCompleteFeed(first: Int = 10, page: Int = 0, radiusKm: Double? = nil, categoryId: String? = nil)
         async -> Result<(FeedResponse, [FeedCategory], [FeedStore], [Tutorial], [FeedCombo]), Error>
     {
-        let jwt = AuthManager.shared.getAccessToken()
-        let branchTypeRaw = BranchTypeManager.shared.selectedType.rawValue
-        let branchTipo = LlegoAPI.BranchTipo(rawValue: branchTypeRaw.uppercased())
-        let startTime = Date()
-        print("🧭 [Feed] GetCompleteFeed START branchTipo=\(branchTypeRaw), page=\(page), jwt=\(jwt != nil ? "yes" : "no")")
-
-        return await withCheckedContinuation { continuation in
-            let query = LlegoAPI.GetCompleteFeedQuery(
-                jwt: jwt.map { .some($0) } ?? .none,
-                first: .some(Int32(first)),
-                page: page > 0 ? .some(Int32(page)) : .none,
-                sections: .some(allSections),
-                branchTipo: branchTypeRaw,
-                branchTipoEnum: branchTipo.map { .some(GraphQLEnum($0)) } ?? .none,
-                radiusKm: radiusKm.map { .some($0) } ?? .none,
-                categoryId: categoryId.map { .some($0) } ?? .none
-            )
-
-            ApolloClientManager.shared.apollo.fetchCompat(
-                query: query, cachePolicy: .fetchIgnoringCacheCompletely
-            ) { result in
-                let elapsed = String(format: "%.2fs", Date().timeIntervalSince(startTime))
-                switch result {
-                case .success(let graphQLResult):
-                    if let errors = graphQLResult.errors, !errors.isEmpty {
-                        print("⚠️ [Feed] GetCompleteFeed GraphQL errors (\(elapsed)): \(errors.map { $0.localizedDescription }.joined(separator: "; "))")
-                    }
-                    if let data = graphQLResult.data {
-                        print("✅ [Feed] GetCompleteFeed SUCCESS (\(elapsed)) sections=\(data.getFeed.sections.count) combos=\(data.allCombos.count) branches=\(data.branches.edges.count)")
-                        // Parse feed sections
-                        let sections = data.getFeed.sections.map { section -> FeedSection in
-                            let products = section.products.map { product -> FeedProduct in
-                                FeedProduct(
-                                    id: product.id,
-                                    name: product.name,
-                                    price: product.price,
-                                    currency: product.currency,
-                                    imageUrlBaja: product.imageUrlBaja,
-                                    imageUrlMedia: product.imageUrlMedia,
-                                    distanceKm: nil,
-                                    branchId: product.branchId,
-                                    branchName: product.branch?.name ?? "",
-                                    branchAvatarUrl: nil,
-                                    branchAddress: product.branch?.address,
-                                    branchTipos: product.branch?.tipos.compactMap { $0.rawValue }
-                                        ?? [],
-                                    businessName: product.branch?.name ?? "",
-                                    categoryId: product.categoryId,
-                                    categoryName: product.categoryName,
-                                    availability: product.availability,
-                                    score: product.score,
-                                    productDescription: product.description
-                                )
-                            }
-
-                            let banner = section.banner.map { banner in
-                                FeedPromoBanner(
-                                    imageUrl: banner.imageUrl,
-                                    title: banner.title,
-                                    subtitle: banner.subtitle,
-                                    action: banner.action
-                                )
-                            }
-
-                            return FeedSection(
-                                sectionId: section.sectionId,
-                                title: section.title,
-                                description: section.description,
-                                products: products,
-                                totalCount: section.totalCount,
-                                banner: banner,
-                                orden: section.orden
-                            )
-                        }
-
-                        let sectionDiagnostics = data.getFeed.sectionDiagnostics.map { diagnostic in
-                            FeedSectionDiagnostic(
-                                sectionId: diagnostic.sectionId,
-                                title: diagnostic.title,
-                                status: diagnostic.status,
-                                reason: diagnostic.reason,
-                                totalBeforeDedup: diagnostic.totalBeforeDedup,
-                                totalAfterDedup: diagnostic.totalAfterDedup
-                            )
-                        }
-
-                        // Parse paid creative sections (Destacados / Ofertas)
-                        let creativeSections = data.getFeed.creativeSections.map {
-                            cs -> FeedCreativeSection in
-                            let items = cs.items.map { it -> FeedCreativeItem in
-                                FeedCreativeItem(
-                                    id: it.campaignId,
-                                    campaignId: it.campaignId,
-                                    branchId: it.branchId,
-                                    businessId: it.businessId,
-                                    placement: it.placement,
-                                    imageUrl: it.imageUrl,
-                                    ctaDeeplink: it.ctaDeeplink
-                                )
-                            }
-                            return FeedCreativeSection(
-                                id: cs.sectionId, sectionId: cs.sectionId, title: cs.title,
-                                items: items)
-                        }
-
-                        let feedResponse = FeedResponse(
-                            sections: sections,
-                            sectionDiagnostics: sectionDiagnostics,
-                            timestamp: String(describing: data.getFeed.timestamp),
-                            hasMore: data.getFeed.hasMore,
-                            explorarHasMore: data.getFeed.explorarHasMore,
-                            creativeSections: creativeSections
-                        )
-
-                        // Parse categories
-                        var categories: [FeedCategory] = []
-                        categories.append(
-                            FeedCategory(
-                                id: "all", name: "Todos", icon: "square.grid.2x2", isAll: true,
-                                isFeatured: false))
-                        for cat in data.productCategories {
-                            categories.append(
-                                FeedCategory(
-                                    id: cat.id, name: cat.name, icon: cat.iconIos, isAll: false,
-                                    isFeatured: false))
-                        }
-
-                        // Parse stores
-                        let stores = data.branches.edges.map { edge -> FeedStore in
-                            FeedStore(
-                                id: edge.node.id,
-                                businessId: edge.node.businessId,
-                                name: edge.node.name,
-                                avatarUrl: edge.node.avatarUrl,
-                                avatarUrlBaja: edge.node.avatarUrlBaja,
-                                avatarUrlAlta: edge.node.avatarUrlAlta,
-                                coverUrl: edge.node.coverUrl,
-                                coverUrlBaja: edge.node.coverUrlBaja,
-                                coverUrlAlta: edge.node.coverUrlAlta,
-                                address: edge.node.address,
-                                distanceKm: edge.node.distanceKm
-                            )
-                        }
-
-                        // Parse tutorials (sorted by backend order)
-                        let tutorials = data.activeTutorials
-                            .filter { $0.appTarget.rawValue == "CUSTOMER" }
-                            .sorted(by: { $0.order < $1.order })
-                            .map { tutorialData -> Tutorial in
-                                // Format duration from seconds to mm:ss
-                                let minutes = tutorialData.duration / 60
-                                let seconds = tutorialData.duration % 60
-                                let formattedDuration = String(format: "%d:%02d", minutes, seconds)
-
-                                return Tutorial(
-                                    id: tutorialData.id,
-                                    title: tutorialData.title,
-                                    description: tutorialData.description,
-                                    duration: formattedDuration,
-                                    thumbnailUrl: tutorialData.thumbnailUrlSigned ?? tutorialData
-                                        .thumbnailUrl ?? "",
-                                    videoUrl: tutorialData.videoUrlSigned,
-                                    category: tutorialData.tags.first
-                                )
-                            }
-
-                        // Parse combos
-                        let combos = data.allCombos.map { combo -> FeedCombo in
-                            FeedCombo(
-                                id: combo.id,
-                                branchId: combo.branchId,
-                                name: combo.name,
-                                description: combo.description,
-                                imageUrl: combo.imageUrl,
-                                currency: combo.currency,
-                                discountType: combo.discountType.rawValue,
-                                discountValue: combo.discountValue,
-                                finalPrice: combo.finalPrice,
-                                savings: combo.savings,
-                                startingFinalPrice: combo.startingFinalPrice,
-                                startingSavings: combo.startingSavings,
-                                branchName: combo.branch?.name ?? "",
-                                branchLogoUrl: avatarSmallURL(
-                                    low: combo.branch?.avatarUrlBaja,
-                                    original: combo.branch?.avatarUrl,
-                                    high: combo.branch?.avatarUrlAlta
-                                ),
-                                representativeImageUrls: combo.representativeProducts.map { $0.imageUrl },
-                                slotCount: combo.slots.count,
-                                giftOptionsCount: combo.giftOptions.count,
-                                hasFreeSlots: combo.slots.contains { $0.isFree }
-                            )
-                        }
-                        print("🎁 [Feed] Loaded \(combos.count) combos")
-
-                        continuation.resume(
-                            returning: .success((feedResponse, categories, stores, tutorials, combos)))
-                    } else if let errors = graphQLResult.errors, !errors.isEmpty {
-                        let msg = errors.map { $0.localizedDescription }.joined(separator: ", ")
-                        print("❌ [Feed] GetCompleteFeed GraphQL-only errors (\(elapsed)): \(msg)")
-                        continuation.resume(
-                            returning: .failure(
-                                NSError(domain: "GraphQL", code: -1,
-                                        userInfo: [NSLocalizedDescriptionKey: msg])))
-                    } else {
-                        print("❌ [Feed] GetCompleteFeed no data & no errors (\(elapsed))")
-                        continuation.resume(
-                            returning: .failure(
-                                NSError(domain: "GraphQL", code: -1,
-                                        userInfo: [NSLocalizedDescriptionKey: "No data returned"])))
-                    }
-
-                case .failure(let error):
-                    let nsErr = error as NSError
-                    print("❌ [Feed] GetCompleteFeed FAILURE (\(elapsed)): \(error.localizedDescription)")
-                    print("   domain=\(nsErr.domain) code=\(nsErr.code)")
-                    if let underlying = nsErr.userInfo[NSUnderlyingErrorKey] as? NSError {
-                        print("   underlying: \(underlying.domain) \(underlying.code) — \(underlying.localizedDescription)")
-                    }
-                    continuation.resume(returning: .failure(error))
-                }
+        do {
+            let outcome = try await SharedApi.optionallyAuthenticated { jwt, tokenType in
+                try await Api.shared.fetchCompleteFeed(
+                    accessToken: jwt, tokenType: tokenType, first: Int32(first), page: Int32(page),
+                    sections: allSections, branchType: branchType, radiusKm: radiusKm, categoryId: categoryId,
+                    filterCombosByBranchType: false)
             }
+            let categories = [FeedCategory(id: "all", name: "Todos", icon: "square.grid.2x2", isAll: true)]
+                + outcome.categories.map { FeedCategory(id: $0.id, name: $0.name, icon: $0.iconIos ?? "") }
+            let tutorials = outcome.tutorials.map {
+                Tutorial(
+                    id: $0.id, title: $0.title, description: $0.details, duration: $0.duration,
+                    thumbnailUrl: $0.thumbnailUrl, videoUrl: $0.videoUrl, category: $0.category)
+            }
+            return .success((
+                try FeedResponse(shared: outcome.feed), categories, outcome.stores.map(FeedStore.init(shared:)),
+                tutorials, outcome.combos.map(FeedCombo.init(shared:))
+            ))
+        } catch {
+            return .failure(error)
         }
     }
 
-    // MARK: - More Feed Sections (pagination)
+    // MARK: - Pagination
 
     /// Fetch only feed sections for page N (no categories/stores/tutorials/combos).
     /// Used for infinite scroll after the initial complete feed load.
     func fetchMoreFeedSections(page: Int, categoryId: String? = nil) async -> Result<FeedResponse, Error> {
-        let jwt = AuthManager.shared.getAccessToken()
-        let branchTypeRaw = BranchTypeManager.shared.selectedType.rawValue
-        print("🧭 [Feed] GetFeed page=\(page)")
-
-        return await withCheckedContinuation { continuation in
-            let query = LlegoAPI.GetFeedQuery(
-                jwt: jwt.map { .some($0) } ?? .none,
-                first: .some(10),
-                page: .some(Int32(page)),
-                sections: .some(allSections),
-                branchTipo: branchTypeRaw,
-                productCategoryId: categoryId.map { .some($0) } ?? .none
-            )
-
-            ApolloClientManager.shared.apollo.fetchCompat(
-                query: query, cachePolicy: .fetchIgnoringCacheCompletely
-            ) { result in
-                switch result {
-                case .success(let graphQLResult):
-                    if let data = graphQLResult.data {
-                        let sections = data.getFeed.sections.map { section -> FeedSection in
-                            let products = section.products.map { product -> FeedProduct in
-                                FeedProduct(
-                                    id: product.id,
-                                    name: product.name,
-                                    price: product.price,
-                                    currency: product.currency,
-                                    imageUrlBaja: product.imageUrlBaja,
-                                    imageUrlMedia: product.imageUrlMedia,
-                                    distanceKm: nil,
-                                    branchId: product.branchId,
-                                    branchName: product.branch?.name ?? "",
-                                    branchAvatarUrl: nil,
-                                    branchAddress: product.branch?.address,
-                                    branchTipos: product.branch?.tipos.compactMap { $0.rawValue } ?? [],
-                                    businessName: product.branch?.name ?? "",
-                                    categoryId: product.categoryId,
-                                    categoryName: product.categoryName,
-                                    availability: product.availability,
-                                    score: product.score,
-                                    productDescription: product.description
-                                )
-                            }
-                            return FeedSection(
-                                sectionId: section.sectionId,
-                                title: section.title,
-                                description: section.description,
-                                products: products,
-                                totalCount: section.totalCount
-                            )
-                        }
-                        let feedResponse = FeedResponse(
-                            sections: sections,
-                            sectionDiagnostics: [],
-                            timestamp: String(describing: data.getFeed.timestamp),
-                            hasMore: data.getFeed.hasMore,
-                            explorarHasMore: data.getFeed.explorarHasMore
-                        )
-                        continuation.resume(returning: .success(feedResponse))
-                    } else {
-                        continuation.resume(returning: .failure(NSError(
-                            domain: "GraphQL", code: -1,
-                            userInfo: [NSLocalizedDescriptionKey: "No data returned"]
-                        )))
-                    }
-                case .failure(let error):
-                    continuation.resume(returning: .failure(error))
-                }
-            }
-        }
+        await fetchSections(first: 10, page: page, explorarPage: 0, sections: allSections, categoryId: categoryId)
     }
-
-    // MARK: - Explorar More (pagination for explorar section)
 
     /// Fetch the next page of the "Explora otras opciones" section.
     /// Passes sections=["explorar"] so only the catch-all section is generated on the backend.
     func fetchMoreExplorar(page: Int, categoryId: String? = nil) async -> Result<([FeedProduct], Bool), Error> {
-        let jwt = AuthManager.shared.getAccessToken()
-        let branchTypeRaw = BranchTypeManager.shared.selectedType.rawValue
-        print("🔭 [Feed] fetchMoreExplorar page=\(page)")
-
-        return await withCheckedContinuation { continuation in
-            let query = LlegoAPI.GetFeedQuery(
-                jwt: jwt.map { .some($0) } ?? .none,
-                first: .some(20),
-                page: .some(0),
-                explorarPage: .some(Int32(page)),
-                sections: .some(["explorar"]),
-                branchTipo: branchTypeRaw,
-                productCategoryId: categoryId.map { .some($0) } ?? .none
-            )
-
-            ApolloClientManager.shared.apollo.fetchCompat(
-                query: query, cachePolicy: .fetchIgnoringCacheCompletely
-            ) { result in
-                switch result {
-                case .success(let graphQLResult):
-                    if let data = graphQLResult.data {
-                        let explorarSection = data.getFeed.sections.first { $0.sectionId == "explorar" }
-                        let products = (explorarSection?.products ?? []).map { product -> FeedProduct in
-                            FeedProduct(
-                                id: product.id,
-                                name: product.name,
-                                price: product.price,
-                                currency: product.currency,
-                                imageUrlBaja: product.imageUrlBaja,
-                                imageUrlMedia: product.imageUrlMedia,
-                                distanceKm: nil,
-                                branchId: product.branchId,
-                                branchName: product.branch?.name ?? "",
-                                branchAvatarUrl: nil,
-                                branchAddress: product.branch?.address,
-                                branchTipos: product.branch?.tipos.compactMap { $0.rawValue } ?? [],
-                                businessName: product.branch?.name ?? "",
-                                categoryId: product.categoryId,
-                                categoryName: product.categoryName,
-                                availability: product.availability,
-                                score: product.score,
-                                productDescription: product.description
-                            )
-                        }
-                        continuation.resume(returning: .success((products, data.getFeed.explorarHasMore)))
-                    } else {
-                        continuation.resume(returning: .failure(NSError(
-                            domain: "GraphQL", code: -1,
-                            userInfo: [NSLocalizedDescriptionKey: "No data returned"]
-                        )))
-                    }
-                case .failure(let error):
-                    continuation.resume(returning: .failure(error))
-                }
+        await fetchSections(first: 20, page: 0, explorarPage: page, sections: ["explorar"], categoryId: categoryId)
+            .map { feed in
+                (feed.sections.first { $0.sectionId == "explorar" }?.products ?? [], feed.explorarHasMore)
             }
+    }
+
+    private func fetchSections(
+        first: Int32, page: Int, explorarPage: Int, sections: [String], categoryId: String?
+    ) async -> Result<FeedResponse, Error> {
+        do {
+            let outcome = try await SharedApi.optionallyAuthenticated { jwt, tokenType in
+                try await Api.shared.fetchSections(
+                    accessToken: jwt, tokenType: tokenType, first: first, page: Int32(page),
+                    explorarPage: Int32(explorarPage), sections: sections, branchType: branchType,
+                    categoryId: categoryId)
+            }
+            return .success(try FeedResponse(shared: outcome.feed))
+        } catch {
+            return .failure(error)
         }
     }
 
     // MARK: - Reorder Items ("Pide de nuevo")
 
-    /// Fetch products from recent delivered orders for the "Pide de nuevo" section.
+    /// Products from the latest orders for the "Pide de nuevo" section. Nunca falla.
     func fetchRecentOrderItems(jwt: String) async -> [ReorderItem] {
-        return await withCheckedContinuation { continuation in
-            let query = LlegoAPI.GetMyOrdersQuery(
-                status: .none,
-                limit: .some(5),
-                offset: .some(0),
-                jwt: jwt
-            )
-
-            ApolloClientManager.shared.apollo.fetchCompat(
-                query: query, cachePolicy: .fetchIgnoringCacheCompletely
-            ) { result in
-                var items: [ReorderItem] = []
-                var seenProductIds = Set<String>()
-
-                if case .success(let graphQLResult) = result,
-                   let orders = graphQLResult.data?.myOrders.orders {
-                    for order in orders {
-                        for item in order.items {
-                            guard !seenProductIds.contains(item.productId) else { continue }
-                            seenProductIds.insert(item.productId)
-                            items.append(ReorderItem(
-                                id: "\(order.orderNumber)_\(item.productId)",
-                                productId: item.productId,
-                                name: item.name,
-                                imageUrl: item.imageUrlMuyBaja ?? item.imageUrl,
-                                branchId: order.branch.id,
-                                branchName: order.branch.name,
-                                orderNumber: order.orderNumber
-                            ))
-                        }
-                    }
-                }
-
-                continuation.resume(returning: Array(items.prefix(10)))
+        let outcome = try? await SharedApi.run(jwt: jwt) { tokenType in
+            try await ExportedKotlinPackages.cu.llego.shared.api.OrdersApi.shared.fetchMyOrders(
+                accessToken: jwt, tokenType: tokenType, status: nil, limit: 5, offset: 0)
+        }
+        var seenProductIds = Set<String>()
+        let items = (outcome?.orders ?? []).flatMap { order in
+            order.items.filter { seenProductIds.insert($0.id).inserted }.map { item in
+                ReorderItem(
+                    id: "\(order.orderNumber)_\(item.id)",
+                    productId: item.id,
+                    name: item.name,
+                    imageUrl: item.imageUrl,
+                    branchId: order.branchId,
+                    branchName: order.storeName,
+                    orderNumber: order.orderNumber
+                )
             }
         }
+        return Array(items.prefix(10))
     }
 
     // MARK: - Platform Banners
@@ -766,332 +429,163 @@ class ProductFeedRepository {
     /// Banners promocionales activos para el carrusel del feed.
     /// Nunca falla: ante cualquier error devuelve `[]` para no romper el feed.
     func fetchPlatformBanners() async -> [FeedPlatformBanner] {
-        return await withCheckedContinuation { continuation in
-            ApolloClientManager.shared.apollo.fetchCompat(
-                query: LlegoAPI.GetPlatformBannersQuery(),
-                cachePolicy: .fetchIgnoringCacheCompletely
-            ) { result in
-                guard case .success(let graphQLResult) = result,
-                      let banners = graphQLResult.data?.platformBanners
-                else {
-                    continuation.resume(returning: [])
-                    return
-                }
-
-                let items = banners
-                    .sorted { $0.order < $1.order }
-                    .compactMap { banner -> FeedPlatformBanner? in
-                        guard !banner.imageUrl.isEmpty else { return nil }
-                        return FeedPlatformBanner(
-                            id: banner.id,
-                            imagePath: banner.imagePath,
-                            imageUrl: banner.imageUrl,
-                            title: banner.title.flatMap { $0.isEmpty ? nil : $0 },
-                            actionUrl: banner.actionUrl.flatMap { $0.isEmpty ? nil : $0 },
-                            branchId: banner.branchId.flatMap { $0.isEmpty ? nil : $0 }
-                        )
-                    }
-                continuation.resume(returning: items)
-            }
+        let outcome = try? await SharedApi.optionallyAuthenticated { jwt, tokenType in
+            try await Api.shared.fetchPlatformBanners(accessToken: jwt, tokenType: tokenType)
+        }
+        return (outcome?.banners ?? []).map {
+            FeedPlatformBanner(
+                id: $0.id, imagePath: $0.imagePath, imageUrl: $0.imageUrl, title: $0.title,
+                actionUrl: $0.actionUrl, branchId: $0.branchId)
         }
     }
 
-    // MARK: - Legacy Feed API (Deprecated - Use fetchCompleteFeed instead)
+    // MARK: - More products
 
-    /// Fetch the personalized feed using the new GetFeed query
-    /// @deprecated Use fetchCompleteFeed() instead for better performance
-    func fetchFeed(first: Int = 10, categoryId: String? = nil) async -> Result<FeedResponse, Error>
-    {
-        let jwt = AuthManager.shared.getAccessToken()
-        let branchTypeRaw = BranchTypeManager.shared.selectedType.rawValue
-        print("🧭 [Feed] GetFeed branchTipo=\(branchTypeRaw)")
-
-        return await withCheckedContinuation { continuation in
-            let query = LlegoAPI.GetFeedQuery(
-                jwt: jwt.map { .some($0) } ?? .none,
-                first: .some(Int32(first)),
-                sections: .some(allSections),
-                branchTipo: branchTypeRaw,
-                productCategoryId: categoryId.map { .some($0) } ?? .none
-            )
-
-            ApolloClientManager.shared.apollo.fetchCompat(
-                query: query, cachePolicy: .fetchIgnoringCacheCompletely
-            ) { result in
-                switch result {
-                case .success(let graphQLResult):
-                    if let data = graphQLResult.data {
-                        let sections = data.getFeed.sections.map { section -> FeedSection in
-                            let products = section.products.map { product -> FeedProduct in
-                                FeedProduct(
-                                    id: product.id,
-                                    name: product.name,
-                                    price: product.price,
-                                    currency: product.currency,
-                                    imageUrlBaja: product.imageUrlBaja,
-                                    imageUrlMedia: product.imageUrlMedia,
-                                    distanceKm: nil,  // Not provided in new API
-                                    branchId: product.branchId,
-                                    branchName: product.branch?.name ?? "",
-                                    branchAvatarUrl: nil,  // Not provided in new API
-                                    branchAddress: product.branch?.address,
-                                    branchTipos: product.branch?.tipos.compactMap { $0.rawValue }
-                                        ?? [],
-                                    businessName: product.branch?.name ?? "",
-                                    categoryId: product.categoryId,
-                                    categoryName: product.categoryName,
-                                    availability: product.availability,
-                                    score: product.score,
-                                    productDescription: product.description
-                                )
-                            }
-
-                            return FeedSection(
-                                sectionId: section.sectionId,
-                                title: section.title,
-                                description: section.description,
-                                products: products,
-                                totalCount: section.totalCount
-                            )
-                        }
-
-                        let sectionDiagnostics = data.getFeed.sectionDiagnostics.map { diagnostic in
-                            FeedSectionDiagnostic(
-                                sectionId: diagnostic.sectionId,
-                                title: diagnostic.title,
-                                status: diagnostic.status,
-                                reason: diagnostic.reason,
-                                totalBeforeDedup: diagnostic.totalBeforeDedup,
-                                totalAfterDedup: diagnostic.totalAfterDedup
-                            )
-                        }
-
-                        let feedResponse = FeedResponse(
-                            sections: sections,
-                            sectionDiagnostics: sectionDiagnostics,
-                            timestamp: String(describing: data.getFeed.timestamp),
-                            hasMore: false,
-                            explorarHasMore: false
-                        )
-                        continuation.resume(returning: .success(feedResponse))
-                    } else if let errors = graphQLResult.errors, !errors.isEmpty {
-                        continuation.resume(
-                            returning: .failure(
-                                NSError(
-                                    domain: "GraphQL",
-                                    code: -1,
-                                    userInfo: [
-                                        NSLocalizedDescriptionKey: errors.map {
-                                            $0.localizedDescription
-                                        }.joined(separator: ", ")
-                                    ]
-                                )))
-                    } else {
-                        continuation.resume(
-                            returning: .failure(
-                                NSError(
-                                    domain: "GraphQL",
-                                    code: -1,
-                                    userInfo: [NSLocalizedDescriptionKey: "No data returned"]
-                                )))
-                    }
-
-                case .failure(let error):
-                    continuation.resume(returning: .failure(error))
-                }
-            }
-        }
-    }
-
-    // MARK: - Legacy Methods (for categories, stores, and pagination)
-
-    /// @deprecated Use fetchCompleteFeed() instead for better performance
-    /// This method makes 5 sequential queries (categories, stores, 3x products) vs 1 optimized query
-    /// Migrating to fetchCompleteFeed() reduces latency by 5x
-    @available(
-        *, deprecated,
-        message:
-            "Use fetchCompleteFeed() instead. This method makes 5 sequential queries vs 1, causing 5x higher latency."
-    )
-    func fetchFeedData(radiusKm: Double? = nil, categoryId: String? = nil) async -> Result<
-        FeedData, Error
-    > {
-        let jwt = AuthManager.shared.getAccessToken()
-        let branchType = BranchTypeManager.shared.selectedType.rawValue
-
-        // Fetch sequentially to avoid concurrency issues
-        let categories = await fetchCategories(branchType: branchType)
-        // Para stores: filtrar por categoryId si existe (backend debe soportar esto)
-        let stores = await fetchStores(
-            branchType: branchType, radiusKm: radiusKm, categoryId: categoryId, jwt: jwt)
-        // Featured products: no requiere distancia especifica
-        let (featuredProducts, _) = await fetchProducts(
-            first: 6, branchType: branchType, categoryId: categoryId, radiusKm: radiusKm, jwt: jwt)
-        // Recent products: sin limite de distancia
-        let (recentProducts, recentPageInfo) = await fetchProducts(
-            first: 10, branchType: branchType, categoryId: categoryId, radiusKm: radiusKm, jwt: jwt)
-        // Popular products: maximo 3km de distancia
-        let (popularProducts, _) = await fetchProducts(
-            first: 8, branchType: branchType, categoryId: categoryId, radiusKm: 3.0, jwt: jwt)
-
-        let feedData = FeedData(
-            categories: categories,
-            stores: stores,
-            featuredProducts: featuredProducts,
-            recentProducts: recentProducts,
-            popularProducts: popularProducts,
-            hasMoreProducts: recentPageInfo.hasNextPage,
-            nextCursor: recentPageInfo.endCursor
-        )
-
-        return .success(feedData)
-    }
-
-    /// @deprecated Use fetchCompleteFeed() with pagination instead
+    /// Nunca falla: ante un error devuelve una página vacía.
     @available(*, deprecated, message: "Use fetchCompleteFeed() with pagination parameters instead")
     func fetchMoreProducts(after cursor: String, radiusKm: Double? = nil, categoryId: String? = nil)
         async -> Result<([FeedProduct], PageInfo), Error>
     {
-        let jwt = AuthManager.shared.getAccessToken()
-        let branchType = BranchTypeManager.shared.selectedType.rawValue
-
-        let (products, pageInfo) = await fetchProducts(
-            first: 10, after: cursor, branchType: branchType, categoryId: categoryId,
-            radiusKm: radiusKm, jwt: jwt)
-        return .success((products, pageInfo))
-    }
-
-    // MARK: - Categories (still needed for filter chips)
-
-    func fetchCategories(branchType: String) async -> [FeedCategory] {
-        let query = LlegoAPI.GetProductCategoriesQuery(branchType: .some(branchType))
-
-        return await withCheckedContinuation { continuation in
-            ApolloClientManager.shared.apollo.fetchCompat(
-                query: query, cachePolicy: .fetchIgnoringCacheCompletely
-            ) { result in
-                var cats: [FeedCategory] = []
-                cats.append(
-                    FeedCategory(
-                        id: "all", name: "Todos", icon: "square.grid.2x2", isAll: true,
-                        isFeatured: false))
-
-                if case .success(let graphQLResult) = result, let data = graphQLResult.data {
-                    for cat in data.productCategories {
-                        cats.append(
-                            FeedCategory(
-                                id: cat.id, name: cat.name, icon: cat.iconIos, isAll: false,
-                                isFeatured: false))
-                    }
-                }
-                continuation.resume(returning: cats)
-            }
+        let page = try? await SharedApi.optionallyAuthenticated { jwt, tokenType in
+            try await ExportedKotlinPackages.cu.llego.shared.api.ProductsApi.shared.fetchProducts(
+                accessToken: jwt, tokenType: tokenType, first: 10, after: cursor, branchId: nil,
+                categoryId: categoryId, availableOnly: true, branchType: branchType, radiusKm: radiusKm,
+                cacheFallback: false)
         }
+        let products = (page?.products ?? []).map { product in
+            FeedProduct(
+                id: product.id,
+                name: product.name,
+                price: product.price,
+                currency: product.currency,
+                imageUrlBaja: product.imageUrl,
+                distanceKm: product.distanceKm,
+                branchId: product.branchId,
+                branchName: product.business?.name ?? "",
+                branchAvatarUrl: product.business?.avatarUrl,
+                businessName: product.business?.name ?? "Tienda",
+                categoryId: product.categoryId,
+                categoryName: product.categoryName
+            )
+        }
+        return .success((products, PageInfo(shared: page?.pageInfo)))
     }
+}
 
-    // MARK: - Stores (still needed for store section)
+// MARK: - Desde LlegoShared
 
-    func fetchStores(branchType: String, radiusKm: Double?, categoryId: String?, jwt: String?) async
-        -> [FeedStore]
-    {
-        let query = LlegoAPI.GetBranchesQuery(
-            first: 15,
-            after: .none,
-            businessId: .none,
-            tipo: LlegoAPI.BranchTipo(rawValue: branchType.uppercased()).map { .some(GraphQLEnum($0)) } ?? .none,
-            radiusKm: radiusKm.map { .some($0) } ?? .none,
-            productCategoryId: categoryId.map { .some($0) } ?? .none,
-            jwt: jwt.map { .some($0) } ?? .none
+private typealias Shared = ExportedKotlinPackages.cu.llego.shared.catalog
+
+extension FeedResponse {
+    fileprivate init(shared feed: Shared.Feed?) throws {
+        // Sin error siempre hay feed: lo garantiza FeedApi.
+        guard let feed else {
+            throw NSError(domain: "GraphQL", code: -1, userInfo: [NSLocalizedDescriptionKey: "No data returned"])
+        }
+        self.init(
+            sections: feed.sections.map(FeedSection.init(shared:)),
+            sectionDiagnostics: feed.diagnostics.map {
+                FeedSectionDiagnostic(
+                    sectionId: $0.sectionId, title: $0.title, status: $0.status, reason: $0.reason,
+                    totalBeforeDedup: $0.totalBeforeDedup.map(Int.init),
+                    totalAfterDedup: $0.totalAfterDedup.map(Int.init))
+            },
+            hasMore: feed.hasMore,
+            explorarHasMore: feed.explorarHasMore,
+            creativeSections: feed.creativeSections.map { section in
+                FeedCreativeSection(
+                    id: section.sectionId, sectionId: section.sectionId, title: section.title,
+                    items: section.items.map {
+                        FeedCreativeItem(
+                            id: $0.campaignId, campaignId: $0.campaignId, branchId: $0.branchId,
+                            businessId: $0.businessId, placement: $0.placement, imageUrl: $0.imageUrl,
+                            ctaDeeplink: $0.ctaDeeplink)
+                    })
+            }
         )
-
-        return await withCheckedContinuation { continuation in
-            ApolloClientManager.shared.apollo.fetchCompat(
-                query: query, cachePolicy: .fetchIgnoringCacheCompletely
-            ) { result in
-                var stores: [FeedStore] = []
-
-                if case .success(let graphQLResult) = result, let data = graphQLResult.data {
-                    for edge in data.branches.edges {
-                        stores.append(
-                            FeedStore(
-                                id: edge.node.id,
-                                businessId: edge.node.businessId,
-                                name: edge.node.name,
-                                avatarUrl: edge.node.avatarUrl,
-                                avatarUrlBaja: edge.node.avatarUrlBaja,
-                                avatarUrlAlta: edge.node.avatarUrlAlta,
-                                coverUrl: edge.node.coverUrl,
-                                coverUrlBaja: edge.node.coverUrlBaja,
-                                coverUrlAlta: edge.node.coverUrlAlta,
-                                address: edge.node.address,
-                                distanceKm: edge.node.distanceKm
-                            ))
-                    }
-                }
-                continuation.resume(returning: stores)
-            }
-        }
     }
+}
 
-    // MARK: - Private fetch methods using fetchIgnoringCacheData to avoid double callback
-
-    private func fetchProducts(
-        first: Int, after: String? = nil, branchType: String, categoryId: String?,
-        radiusKm: Double?, jwt: String?
-    ) async -> ([FeedProduct], PageInfo) {
-        let query = LlegoAPI.GetProductsQuery(
-            first: Int32(first),
-            after: after.map { .some($0) } ?? .none,
-            branchId: .none,
-            categoryId: categoryId.map { .some($0) } ?? .none,
-            availableOnly: .some(true),
-            branchTipo: LlegoAPI.BranchTipo(rawValue: branchType.uppercased()).map { .some(GraphQLEnum($0)) }
-                ?? .none,
-            radiusKm: radiusKm.map { .some($0) } ?? .none,
-            jwt: jwt.map { .some($0) } ?? .none
+extension FeedSection {
+    fileprivate init(shared section: Shared.FeedSection) {
+        self.init(
+            sectionId: section.sectionId,
+            title: section.title,
+            description: section.details,
+            products: section.products.map(FeedProduct.init(shared:)),
+            totalCount: Int(section.totalCount),
+            banner: section.banner.map {
+                FeedPromoBanner(imageUrl: $0.imageUrl, title: $0.title, subtitle: $0.subtitle, action: $0.action)
+            },
+            orden: section.orden.map(Int.init)
         )
+    }
+}
 
-        return await withCheckedContinuation { continuation in
-            ApolloClientManager.shared.apollo.fetchCompat(
-                query: query, cachePolicy: .fetchIgnoringCacheCompletely
-            ) { result in
-                var products: [FeedProduct] = []
-                var pageInfo = PageInfo(
-                    hasNextPage: false, hasPreviousPage: false, startCursor: nil, endCursor: nil,
-                    totalCount: 0)
+extension FeedProduct {
+    fileprivate init(shared product: Shared.FeedProduct) {
+        self.init(
+            id: product.id,
+            name: product.name,
+            price: product.price,
+            currency: product.currency,
+            imageUrlBaja: product.imageUrlBaja,
+            imageUrlMedia: product.imageUrlMedia,
+            distanceKm: nil,
+            branchId: product.branchId,
+            branchName: product.branchName ?? "",
+            branchAvatarUrl: nil,
+            branchAddress: product.branchAddress,
+            branchTipos: product.branchTypes,
+            businessName: product.branchName ?? "",
+            categoryId: product.categoryId,
+            categoryName: product.categoryName,
+            availability: product.available,
+            score: product.score,
+            productDescription: product.details
+        )
+    }
+}
 
-                if case .success(let graphQLResult) = result, let data = graphQLResult.data {
-                    for edge in data.products.edges {
-                        products.append(
-                            FeedProduct(
-                                id: edge.node.id,
-                                name: edge.node.name,
-                                price: edge.node.price,
-                                currency: edge.node.currency,
-                                imageUrlBaja: edge.node.imageUrlBaja,
-                                distanceKm: edge.node.distanceKm,
-                                branchId: edge.node.branchId,
-                                branchName: edge.node.business?.name ?? "",
-                                branchAvatarUrl: avatarSmallURL(
-                                    low: edge.node.business?.avatarUrlBaja,
-                                    original: edge.node.business?.avatarUrl,
-                                    high: edge.node.business?.avatarUrlAlta
-                                ),
-                                businessName: edge.node.business?.name ?? "Tienda",
-                                categoryId: edge.node.categoryId,
-                                categoryName: edge.node.categoryName
-                            ))
-                    }
-                    pageInfo = PageInfo(
-                        hasNextPage: data.products.pageInfo.hasNextPage,
-                        hasPreviousPage: data.products.pageInfo.hasPreviousPage,
-                        startCursor: data.products.pageInfo.startCursor,
-                        endCursor: data.products.pageInfo.endCursor,
-                        totalCount: Int(data.products.pageInfo.totalCount)
-                    )
-                }
-                continuation.resume(returning: (products, pageInfo))
-            }
-        }
+extension FeedStore {
+    fileprivate init(shared store: Shared.FeedStore) {
+        self.init(
+            id: store.id,
+            businessId: store.businessId,
+            name: store.name,
+            avatarUrl: store.avatarUrl,
+            avatarUrlBaja: store.avatarUrlBaja,
+            avatarUrlAlta: store.avatarUrlAlta,
+            coverUrl: store.coverUrl,
+            coverUrlBaja: store.coverUrlBaja,
+            coverUrlAlta: store.coverUrlAlta,
+            address: store.address,
+            distanceKm: store.distanceKm
+        )
+    }
+}
+
+extension FeedCombo {
+    fileprivate init(shared combo: Shared.FeedCombo) {
+        self.init(
+            id: combo.id,
+            branchId: combo.branchId,
+            name: combo.name,
+            description: combo.details,
+            imageUrl: combo.imageUrl,
+            currency: combo.currency,
+            discountType: combo.discountType,
+            discountValue: combo.discountValue,
+            finalPrice: combo.finalPrice,
+            savings: combo.savings,
+            startingFinalPrice: combo.startingFinalPrice,
+            startingSavings: combo.startingSavings,
+            branchName: combo.branchName ?? "",
+            branchLogoUrl: combo.branchAvatarUrl,
+            representativeImageUrls: combo.representativeImageUrls,
+            slotCount: Int(combo.slotCount),
+            giftOptionsCount: Int(combo.giftCount),
+            hasFreeSlots: combo.hasFreeSlots
+        )
     }
 }

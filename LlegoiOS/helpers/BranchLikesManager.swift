@@ -1,6 +1,7 @@
-import Foundation
 import Combine
-import Apollo
+import ExportedKotlinPackages
+import Foundation
+import LlegoShared
 
 @MainActor
 class BranchLikesManager: ObservableObject {
@@ -11,7 +12,6 @@ class BranchLikesManager: ObservableObject {
 
     private let userDefaults = UserDefaults.standard
     private let likesKey = "llego_branch_likes"
-    private let apolloClient = ApolloClientManager.shared.apollo
 
     private init() {
         loadLikes()
@@ -86,14 +86,10 @@ class BranchLikesManager: ObservableObject {
     private func sendLikeBranchMutation(branchId: String) {
         Task {
             do {
-                // Obtener JWT si está disponible
-                let jwt = await AuthManager.shared.getAccessToken()
-
-                // Llamar a la mutation de manera asíncrona
-                _ = try await apolloClient.perform(mutation: LlegoAPI.LikeBranchMutation(
-                    branchId: branchId,
-                    jwt: jwt.map { .some($0) } ?? .none
-                ))
+                _ = try await SharedApi.optionallyAuthenticated {
+                    try await ExportedKotlinPackages.cu.llego.shared.api.EngagementApi.shared.likeBranch(
+                        accessToken: $0, tokenType: $1, branchId: branchId)
+                }
 
                 print("📊 Branch like sent to backend: \(branchId)")
             } catch {
@@ -107,14 +103,10 @@ class BranchLikesManager: ObservableObject {
     private func sendUnlikeBranchMutation(branchId: String) {
         Task {
             do {
-                // Obtener JWT si está disponible
-                let jwt = await AuthManager.shared.getAccessToken()
-
-                // Llamar a la mutation de manera asíncrona
-                _ = try await apolloClient.perform(mutation: LlegoAPI.UnlikeBranchMutation(
-                    branchId: branchId,
-                    jwt: jwt.map { .some($0) } ?? .none
-                ))
+                _ = try await SharedApi.optionallyAuthenticated {
+                    try await ExportedKotlinPackages.cu.llego.shared.api.EngagementApi.shared.unlikeBranch(
+                        accessToken: $0, tokenType: $1, branchId: branchId)
+                }
 
                 print("📊 Branch unlike sent to backend: \(branchId)")
             } catch {

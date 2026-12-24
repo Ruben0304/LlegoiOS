@@ -2,7 +2,8 @@ import Foundation
 import UIKit
 import UserNotifications
 import Combine
-import Apollo
+import ExportedKotlinPackages
+import LlegoShared
 
 /// Destino de navegación pendiente originado al tocar una push
 enum PushRoute: Equatable {
@@ -42,37 +43,18 @@ protocol DeviceTokenRegistering {
 }
 
 @MainActor
-struct ApolloDeviceTokenRegistrar: DeviceTokenRegistering {
-    let client: ApolloClient
-
-    static func makeMutation(token: String, jwt: String?) -> LlegoAPI.RegisterDeviceTokenMutation {
-        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-        let input = LlegoAPI.RegisterDeviceTokenInput(
-            token: token,
-            platform: .case(.ios),
-            appVersion: appVersion.map { .some($0) } ?? .null,
-            osVersion: .some(UIDevice.current.systemVersion)
-        )
-        return LlegoAPI.RegisterDeviceTokenMutation(
-            input: input,
-            jwt: jwt.map { .some($0) } ?? .null
-        )
-    }
-
+struct SharedDeviceTokenRegistrar: DeviceTokenRegistering {
     func register(token: String, jwt: String?, completion: @escaping @Sendable (Result<Bool, Error>) -> Void) {
-        let mutation = Self.makeMutation(token: token, jwt: jwt)
-        client.performCompat(mutation: mutation) { result in
-            switch result {
-            case .success(let graphQLResult):
-                if graphQLResult.data?.registerDeviceToken != nil {
-                    completion(.success(true))
-                } else if let error = graphQLResult.errors?.first {
-                    completion(.failure(error))
-                } else {
-                    completion(.success(false))
-                }
-            case .failure(let error): completion(.failure(error))
+        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        let osVersion = UIDevice.current.systemVersion
+        SharedApi.deliver(to: completion) {
+            // `jwt` nil = desvincular el dispositivo: no usar la sesión que pueda quedar en el Keychain.
+            _ = try await SharedApi.run(jwt: jwt) { tokenType in
+                try await ExportedKotlinPackages.cu.llego.shared.api.AppApi.shared.registerDeviceToken(
+                    accessToken: jwt, tokenType: tokenType, deviceToken: token,
+                    platform: .ios, appVersion: appVersion, osVersion: osVersion)
             }
+            return true
         }
     }
 }
@@ -105,7 +87,7 @@ final class PushNotificationManager: NSObject, ObservableObject {
     private override convenience init() {
         self.init(
             notificationCenter: UNUserNotificationCenter.current(),
-            tokenRegistrar: ApolloDeviceTokenRegistrar(client: ApolloClientManager.shared.apollo),
+            tokenRegistrar: SharedDeviceTokenRegistrar(),
             registerRemoteNotifications: { UIApplication.shared.registerForRemoteNotifications() },
             observeSystemChanges: true
         )

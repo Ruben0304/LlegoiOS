@@ -55,9 +55,6 @@ struct iOSApp: App {
         // Si no llega antes de renderizar Home, se usa La Habana como fallback.
         UserLocationManager.shared.startAutoLocation()
 
-        // Limpiar caché de Apollo en cada inicio para evitar datos desactualizados
-        ApolloClientManager.shared.clearDataCache()
-
         Task {
             await ServerClock.shared.sync()
         }

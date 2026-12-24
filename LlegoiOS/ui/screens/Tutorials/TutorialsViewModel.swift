@@ -1,7 +1,8 @@
-import Foundation
-import SwiftUI
 import Combine
-import Apollo
+import ExportedKotlinPackages
+import Foundation
+import LlegoShared
+import SwiftUI
 
 @MainActor
 class TutorialsViewModel: ObservableObject {
@@ -22,16 +23,12 @@ class TutorialsViewModel: ObservableObject {
         errorMessage = nil
 
         Task {
-            let result = await fetchActiveTutorials()
-
-            isLoading = false
-
-            switch result {
-            case .success(let tutorials):
-                self.tutorials = tutorials
-            case .failure(let error):
-                self.tutorials = []
-                self.errorMessage = "Error al cargar tutoriales: \(error.localizedDescription)"
+            defer { isLoading = false }
+            do {
+                tutorials = try await fetchActiveTutorials()
+            } catch {
+                tutorials = []
+                errorMessage = "Error al cargar tutoriales: \(error.localizedDescription)"
             }
         }
     }
@@ -48,52 +45,19 @@ class TutorialsViewModel: ObservableObject {
 
     // MARK: - Private
 
-    private func fetchActiveTutorials() async -> Result<[Tutorial], Error> {
-        await withCheckedContinuation { continuation in
-            let query = LlegoAPI.GetActiveTutorialsQuery()
-
-            ApolloClientManager.shared.apollo.fetchCompat(query: query, cachePolicy: .fetchIgnoringCacheCompletely) { result in
-                switch result {
-                case .success(let graphQLResult):
-                    if let data = graphQLResult.data {
-                        let tutorials = data.activeTutorials
-                            .filter { $0.appTarget.rawValue == "CUSTOMER" }
-                            .sorted(by: { $0.order < $1.order })
-                            .map { tutorialData -> Tutorial in
-                                let minutes = tutorialData.duration / 60
-                                let seconds = tutorialData.duration % 60
-                                let formattedDuration = String(format: "%d:%02d", minutes, seconds)
-
-                                return Tutorial(
-                                    id: tutorialData.id,
-                                    title: tutorialData.title,
-                                    description: tutorialData.description,
-                                    duration: formattedDuration,
-                                    thumbnailUrl: tutorialData.thumbnailUrlSigned ?? tutorialData.thumbnailUrl ?? "",
-                                    videoUrl: tutorialData.videoUrlSigned,
-                                    category: tutorialData.tags.first
-                                )
-                            }
-
-                        continuation.resume(returning: .success(tutorials))
-                    } else if let errors = graphQLResult.errors, !errors.isEmpty {
-                        continuation.resume(returning: .failure(NSError(
-                            domain: "GraphQL",
-                            code: -1,
-                            userInfo: [NSLocalizedDescriptionKey: errors.map { $0.localizedDescription }.joined(separator: ", ")]
-                        )))
-                    } else {
-                        continuation.resume(returning: .failure(NSError(
-                            domain: "GraphQL",
-                            code: -1,
-                            userInfo: [NSLocalizedDescriptionKey: "No data returned"]
-                        )))
-                    }
-
-                case .failure(let error):
-                    continuation.resume(returning: .failure(error))
-                }
-            }
+    private func fetchActiveTutorials() async throws -> [Tutorial] {
+        try await SharedApi.run(jwt: nil) { _ in
+            try await ExportedKotlinPackages.cu.llego.shared.api.AppApi.shared.fetchTutorials()
+        }.tutorials.map {
+            Tutorial(
+                id: $0.id,
+                title: $0.title,
+                description: $0.summary,
+                duration: String(format: "%d:%02d", Int($0.durationSeconds) / 60, Int($0.durationSeconds) % 60),
+                thumbnailUrl: $0.thumbnailUrl ?? "",
+                videoUrl: $0.videoUrl,
+                category: $0.tags.first
+            )
         }
     }
 }

@@ -2,7 +2,8 @@ import Foundation
 import CoreLocation
 import MapKit
 import Combine
-import Apollo
+import ExportedKotlinPackages
+import LlegoShared
 
 /// Manager global para el estado de ubicación del usuario
 /// Maneja la persistencia y sincronización con el backend
@@ -253,36 +254,16 @@ private struct SavedLocation: Codable {
 }
 
 // MARK: - Location Sync Repository
-final class LocationSyncRepository: @unchecked Sendable {
+@MainActor
+final class LocationSyncRepository {
     static let shared = LocationSyncRepository()
-    private let apolloClient = ApolloClientManager.shared.apollo
-    
+
     private init() {}
-    
+
     func updateLocation(longitude: Double, latitude: Double, jwt: String) async throws {
-        return try await withCheckedThrowingContinuation { continuation in
-            let input = LlegoAPI.UpdateLocationInput(longitude: longitude, latitude: latitude)
-            let mutation = LlegoAPI.UpdateLocationMutation(input: input, jwt: .some(jwt))
-            
-            apolloClient.performCompat(mutation: mutation) { result in
-                switch result {
-                case .success(let graphQLResult):
-                    if let errors = graphQLResult.errors {
-                        print("❌ GraphQL Errors (updateLocation):")
-                        errors.forEach { print("  - \($0.localizedDescription)") }
-                        continuation.resume(throwing: NSError(
-                            domain: "GraphQL",
-                            code: -1,
-                            userInfo: [NSLocalizedDescriptionKey: errors.first?.localizedDescription ?? "Error desconocido"]
-                        ))
-                        return
-                    }
-                    continuation.resume()
-                    
-                case .failure(let error):
-                    continuation.resume(throwing: error)
-                }
-            }
+        _ = try await SharedApi.run(jwt: jwt) { tokenType in
+            try await ExportedKotlinPackages.cu.llego.shared.api.ProfileApi.shared.updateLocation(
+                accessToken: jwt, tokenType: tokenType, latitude: latitude, longitude: longitude)
         }
     }
 }

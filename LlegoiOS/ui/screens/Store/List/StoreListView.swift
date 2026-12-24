@@ -74,7 +74,7 @@ struct StoreListView: View {
 
     // MARK: - Refresh Function
     private func refreshStores() async {
-        ApolloClientManager.shared.clearDataCache()
+        SharedApi.clearCache()
         await withCheckedContinuation { continuation in
             viewModel.loadStores(isRefreshing: true)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {

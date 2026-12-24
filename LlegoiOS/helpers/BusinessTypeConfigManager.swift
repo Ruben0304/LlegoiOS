@@ -1,7 +1,8 @@
 import Foundation
 import SwiftUI
 import Combine
-import Apollo
+import ExportedKotlinPackages
+import LlegoShared
 
 /// Manager principal para tipos de negocio dinámicos
 /// Maneja sincronización con backend, descarga de modelos 3D y cache local
@@ -25,7 +26,6 @@ final class BusinessTypeConfigManager: ObservableObject {
     
     // MARK: - Private Properties
     
-    private let apolloClient = ApolloClientManager.shared.apollo
     private let cacheKey = "BusinessTypeConfigs"
     private let lastSyncKey = "BusinessTypeConfigsLastSync"
     private let modelVersionsKey = "BusinessTypeModelVersions"
@@ -269,75 +269,11 @@ final class BusinessTypeConfigManager: ObservableObject {
 private extension BusinessTypeConfigManager {
     
     func fetchBusinessTypeConfigs() async throws -> [BusinessTypeConfig] {
-        try await withCheckedThrowingContinuation { continuation in
-            let lastSync = getLastSyncDate()
-            let query = LlegoAPI.GetBusinessTypeConfigsQuery(lastSyncAt: lastSync.map { .some($0) } ?? .none)
-            
-            apolloClient.fetchCompat(query: query, cachePolicy: .fetchIgnoringCacheData) { result in
-                switch result {
-                case .success(let graphQLResult):
-                    guard let data = graphQLResult.data else {
-                        continuation.resume(throwing: NSError(domain: "BusinessTypeConfig", code: -1, userInfo: [NSLocalizedDescriptionKey: "No data"]))
-                        return
-                    }
-                    
-                    let configs = data.businessTypeConfigs.map { item -> BusinessTypeConfig in
-                        let gradient = GradientConfig(
-                            darkColor: item.gradient.darkColor,
-                            mediumColor: item.gradient.mediumColor,
-                            lightColor: item.gradient.lightColor,
-                            veryLightColor: item.gradient.veryLightColor,
-                            overlayColor: item.gradient.overlayColor
-                        )
-                        
-                        let camera = CameraConfig(
-                            positionX: Float(item.camera.positionX),
-                            positionY: Float(item.camera.positionY),
-                            positionZ: Float(item.camera.positionZ),
-                            eulerX: item.camera.eulerX.map { Float($0) },
-                            eulerY: item.camera.eulerY.map { Float($0) },
-                            eulerZ: item.camera.eulerZ.map { Float($0) }
-                        )
-                        
-                        let features = item.features.map { f in
-                            FeatureConfig(
-                                icon: f.icon,
-                                title: f.title,
-                                subtitle: f.subtitle,
-                                sortOrder: f.sortOrder
-                            )
-                        }
-                        
-                        let dateFormatter = ISO8601DateFormatter()
-                        dateFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-                        
-                        return BusinessTypeConfig(
-                            id: item.id,
-                            key: item.key,
-                            name: item.name,
-                            description: item.description,
-                            icon: item.icon,
-                            model3dFileName: item.model3dFileName,
-                            model3dUrl: item.model3dUrl,
-                            model3dVersion: item.model3dVersion,
-                            gradient: gradient,
-                            camera: camera,
-                            glowColor: item.glowColor,
-                            features: features,
-                            sortOrder: item.sortOrder,
-                            isActive: item.isActive,
-                            createdAt: dateFormatter.date(from: item.createdAt) ?? Date(),
-                            updatedAt: dateFormatter.date(from: item.updatedAt) ?? Date()
-                        )
-                    }
-                    
-                    continuation.resume(returning: configs)
-                    
-                case .failure(let error):
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        let lastSync = getLastSyncDate()
+        return try await SharedApi.run(jwt: nil) { _ in
+            try await ExportedKotlinPackages.cu.llego.shared.api.BranchesApi.shared
+                .fetchBusinessTypeConfigs(lastSyncAt: lastSync)
+        }.configs.map(BusinessTypeConfig.init(shared:))
     }
     
     func loadFromCache() {
@@ -396,5 +332,39 @@ private extension BusinessTypeConfigManager {
         var versions = UserDefaults.standard.dictionary(forKey: modelVersionsKey) as? [String: Int] ?? [:]
         versions.removeValue(forKey: key)
         UserDefaults.standard.set(versions, forKey: modelVersionsKey)
+    }
+}
+
+// MARK: - Desde LlegoShared
+
+extension BusinessTypeConfig {
+    fileprivate init(shared config: ExportedKotlinPackages.cu.llego.shared.catalog.BusinessTypeConfig) {
+        let gradient = config.gradient
+        let camera = config.camera
+        self.init(
+            id: config.id,
+            key: config.key,
+            name: config.name,
+            description: config.details,
+            icon: config.icon,
+            model3dFileName: config.model3dFileName,
+            model3dUrl: config.model3dUrl,
+            model3dVersion: Int(config.model3dVersion),
+            gradient: GradientConfig(
+                darkColor: gradient.darkColor, mediumColor: gradient.mediumColor,
+                lightColor: gradient.lightColor, veryLightColor: gradient.veryLightColor,
+                overlayColor: gradient.overlayColor),
+            camera: CameraConfig(
+                positionX: Float(camera.positionX), positionY: Float(camera.positionY),
+                positionZ: Float(camera.positionZ), eulerX: camera.eulerX.map { Float($0) },
+                eulerY: camera.eulerY.map { Float($0) }, eulerZ: camera.eulerZ.map { Float($0) }),
+            glowColor: config.glowColor,
+            features: config.features.map {
+                FeatureConfig(icon: $0.icon, title: $0.title, subtitle: $0.subtitle, sortOrder: Int($0.sortOrder))
+            },
+            sortOrder: Int(config.sortOrder),
+            isActive: config.isActive,
+            createdAt: config.createdAtMillis.map(Date.init(millis:)) ?? Date(),
+            updatedAt: config.updatedAtMillis.map(Date.init(millis:)) ?? Date())
     }
 }

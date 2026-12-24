@@ -1,59 +1,30 @@
+import ExportedKotlinPackages
 import Foundation
-import Apollo
+import LlegoShared
 
-class AppUpdateRepository {
-    private let apolloClient = ApolloClientManager.shared.apollo
+/// Configuración de la app: adapta `AppApi` (LlegoShared) al modelo de UI.
+@MainActor
+final class AppUpdateRepository {
+    private typealias Api = ExportedKotlinPackages.cu.llego.shared.api.AppApi
 
     // MARK: - Fetch App Config
     func fetchAppConfig() async throws -> AppConfigData {
-        return try await withCheckedThrowingContinuation { continuation in
-            let query = LlegoAPI.GetAppConfigQuery()
-
-            apolloClient.fetchCompat(query: query, cachePolicy: .fetchIgnoringCacheData) { result in
-                switch result {
-                case .success(let graphQLResult):
-                    if let errors = graphQLResult.errors {
-                        print("❌ GraphQL Errors (appConfig):")
-                        errors.forEach { print("  - \($0.localizedDescription)") }
-                        continuation.resume(throwing: NSError(
-                            domain: "GraphQL",
-                            code: -1,
-                            userInfo: [NSLocalizedDescriptionKey: errors.first?.localizedDescription ?? "Error desconocido"]
-                        ))
-                        return
-                    }
-
-                    guard let data = graphQLResult.data?.appConfig else {
-                        print("⚠️ appConfig devolvió nil")
-                        continuation.resume(throwing: NSError(
-                            domain: "GraphQL",
-                            code: -2,
-                            userInfo: [NSLocalizedDescriptionKey: "No se recibió configuración del servidor"]
-                        ))
-                        return
-                    }
-
-                    let appConfig = AppConfigData(
-                        id: data.id,
-                        minVersion: data.ios.minVersion,
-                        currentVersion: data.ios.currentVersion,
-                        storeUrl: data.ios.storeUrl,
-                        maintenanceEnabled: data.maintenance.enabled,
-                        maintenanceMessage: data.maintenance.message,
-                        updateMessage: data.updateMessage,
-                        changelog: data.changelog,
-                        releaseDate: data.releaseDate
-                    )
-
-                    print("✅ AppConfig obtenido: minVersion=\(appConfig.minVersion), currentVersion=\(appConfig.currentVersion)")
-                    continuation.resume(returning: appConfig)
-
-                case .failure(let error):
-                    print("❌ Error en fetchAppConfig: \(error.localizedDescription)")
-                    continuation.resume(throwing: error)
-                }
-            }
+        let outcome = try await SharedApi.run(jwt: nil) { _ in
+            try await Api.shared.fetchAppConfig()
         }
+        // `AppApi` informa la configuración ausente como error, así que sin error siempre la hay.
+        guard let config = outcome.config else { throw URLError(.badServerResponse) }
+        return AppConfigData(
+            id: config.id,
+            minVersion: config.ios.minVersion,
+            currentVersion: config.ios.currentVersion,
+            storeUrl: config.ios.storeUrl,
+            maintenanceEnabled: config.maintenanceEnabled,
+            maintenanceMessage: config.maintenanceMessage,
+            updateMessage: config.updateMessage,
+            changelog: config.changelog,
+            releaseDate: config.releaseDate
+        )
     }
 }
 

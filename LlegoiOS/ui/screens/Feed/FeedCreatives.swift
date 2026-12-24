@@ -1,4 +1,5 @@
-import Apollo
+import ExportedKotlinPackages
+import LlegoShared
 import SwiftUI
 
 // MARK: - Creative models
@@ -25,23 +26,23 @@ struct FeedCreativeSection: Identifiable, Hashable, Sendable {
 // MARK: - Ad tracking (fire-and-forget)
 
 enum AdTracking {
+    private typealias Api = ExportedKotlinPackages.cu.llego.shared.api.FeedApi
+
+    // Métricas best-effort: un error nunca afecta la UI.
     static func impression(_ campaignId: String) {
-        Task {
-            do {
-                _ = try await ApolloClientManager.shared.apollo.perform(
-                    mutation: LlegoAPI.TrackAdImpressionMutation(id: campaignId))
-            } catch {
-                // Métricas best-effort; nunca afectan la UI.
+        Task { @MainActor in
+            _ = try? await SharedApi.optionallyAuthenticated { jwt, tokenType in
+                try await Api.shared.trackAdImpression(
+                    accessToken: jwt, tokenType: tokenType, campaignId: campaignId)
             }
         }
     }
 
     static func click(_ campaignId: String) {
-        Task {
-            do {
-                _ = try await ApolloClientManager.shared.apollo.perform(
-                    mutation: LlegoAPI.TrackAdClickMutation(id: campaignId))
-            } catch {}
+        Task { @MainActor in
+            _ = try? await SharedApi.optionallyAuthenticated { jwt, tokenType in
+                try await Api.shared.trackAdClick(accessToken: jwt, tokenType: tokenType, campaignId: campaignId)
+            }
         }
     }
 }

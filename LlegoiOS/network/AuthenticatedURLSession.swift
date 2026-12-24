@@ -14,7 +14,7 @@ enum AuthenticatedURLSession {
     }
 
     static func inspect(request: URLRequest, token: String?, generation: UUID, status: Int, data: Data) async {
-        if let token, SessionErrorPolicy.isBackend(request, baseURL: ApolloClientManager.baseURL),
+        if let token, SessionErrorPolicy.isBackend(request, baseURL: SharedApi.baseURL),
            SessionErrorPolicy.usesToken(token, request: request),
            SessionErrorPolicy.invalidatesSession(status: status, data: data) {
             await invalidateSession(token: token, generation: generation)
@@ -22,7 +22,7 @@ enum AuthenticatedURLSession {
     }
 
     /// Cierra la sesión y limpia el estado local si `token`/`generation` siguen siendo los vigentes.
-    /// Lo usan tanto el interceptor de Apollo iOS como las llamadas que hace LlegoShared (Kotlin),
+    /// Lo usan tanto las llamadas REST como las que hace LlegoShared (Kotlin),
     /// que informan `sessionInvalidated` en vez de pasar por este interceptor.
     static func invalidateSession(token: String, generation: UUID) async {
         await MainActor.run {
@@ -35,7 +35,7 @@ enum AuthenticatedURLSession {
             FavoritesManager.shared.clearFavorites()
             CartManager.shared.clearCart()
             UserLocationManager.shared.clearLocation()
-            ApolloClientManager.shared.clearDataCache()
+            SharedApi.clearCache()
         }
     }
 }

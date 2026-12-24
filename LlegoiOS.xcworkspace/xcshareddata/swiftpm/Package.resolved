@@ -2,15 +2,6 @@
   "originHash" : "eeedec42e276c77938795c48ec3b850a7bc69bdb0147a867d807f435fec83743",
   "pins" : [
     {
-      "identity" : "apollo-ios",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apollographql/apollo-ios.git",
-      "state" : {
-        "revision" : "fe14c216aaea3d25274343e80ccb3015fc3fb0b0",
-        "version" : "2.4.0"
-      }
-    },
-    {
       "identity" : "app-check",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/google/app-check.git",

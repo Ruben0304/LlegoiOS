@@ -150,7 +150,7 @@ struct StoreDetailView: View {
                 }
 
                 // Día de la semana en hora de Cuba (0 = domingo), como el resto del horario.
-                let todayIndex = BranchHours.localDay(of: Date()).weekday
+                let todayIndex = BranchHours.weekday(of: Date())
                 let sortedDays = schedule.days.sorted { $0.day < $1.day }
                 VStack(spacing: 0) {
                     ForEach(Array(sortedDays.enumerated()), id: \.element.day) { index, day in

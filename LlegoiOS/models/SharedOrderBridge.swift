@@ -1,3 +1,4 @@
+import CoreLocation
 import ExportedKotlinPackages
 import LlegoShared
 import SwiftUI
@@ -43,20 +44,13 @@ extension OrderStatusEnum: @retroactive Codable {
 }
 
 extension PaymentStatusEnum {
-    init?(apiValue: String?) {
-        guard let status = Companion.shared.fromApi(raw: apiValue) else { return nil }
-        self = status
-    }
+    /// Cualquier valor que esta versión no conozca cae en `.unknown`.
+    init(apiValue: String?) { self = Companion.shared.fromApi(raw: apiValue) }
 }
 
 extension PaymentStatusEnum: @retroactive Codable {
     public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        guard let status = PaymentStatusEnum(apiValue: raw) else {
-            throw DecodingError.dataCorrupted(
-                .init(codingPath: decoder.codingPath, debugDescription: "Estado de pago desconocido: \(raw)"))
-        }
-        self = status
+        self.init(apiValue: try decoder.singleValueContainer().decode(String.self))
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -133,14 +127,36 @@ enum OrderPermissionPolicy {
     }
 }
 
-// MARK: - Cliente GraphQL de LlegoShared
+// MARK: - Conversión de tipos de pedido
 
-enum SharedApi {
-    /// Configura la URL del backend del cliente Kotlin una sola vez (`static let` se inicializa de forma
-    /// perezosa y segura entre hilos). La URL es la misma que usa Apollo iOS, incluido el modo de tests.
-    private static let configured: Void = {
-        ExportedKotlinPackages.cu.llego.shared.api.LlegoApi.shared.configure(baseUrl: ApolloClientManager.baseURL)
-    }()
+extension Date {
+    /// LlegoShared entrega las fechas en milisegundos desde epoch (UTC).
+    init(millis: Int64) { self.init(timeIntervalSince1970: Double(millis) / 1000) }
+}
 
-    static func ensureConfigured() { _ = configured }
+extension ExportedKotlinPackages.cu.llego.shared.orders.GeoPoint {
+    var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
+}
+
+extension FulfillmentMode {
+    /// Un modo desconocido se trata como envío.
+    init(apiValue: String) { self = FulfillmentMode(rawValue: apiValue.uppercased()) ?? .delivery }
+}
+
+extension OrderDeliveryPerson {
+    init(_ courier: ExportedKotlinPackages.cu.llego.shared.orders.OrderCourier) {
+        self.init(
+            id: courier.id, name: courier.name, phone: courier.phone, rating: courier.rating,
+            vehicleType: courier.vehicleType, vehiclePlate: courier.vehiclePlate,
+            profileImageUrl: courier.profileImageUrl, isOnline: courier.isOnline,
+            currentLocation: courier.location?.coordinate)
+    }
+}
+
+extension OrderTimelineEvent {
+    init(_ event: ExportedKotlinPackages.cu.llego.shared.orders.OrderEvent) {
+        self.init(
+            status: event.status, timestamp: event.timestampMillis.map(Date.init(millis:)) ?? Date(),
+            message: event.message, actor: OrderActorEnum(rawValue: event.actor) ?? .system)
+    }
 }

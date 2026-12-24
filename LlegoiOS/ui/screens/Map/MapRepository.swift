@@ -1,91 +1,39 @@
-import Apollo
+import ExportedKotlinPackages
 import Foundation
+import LlegoShared
 
-class MapRepository {
-    private let apolloClient = ApolloClientManager.shared.apollo
+@MainActor
+final class MapRepository {
+    private typealias Api = ExportedKotlinPackages.cu.llego.shared.api.BranchesApi
 
     // Fetch all branches from GraphQL
     func fetchBranches(
         businessId: String? = nil, productCategoryId: String? = nil, radiusKm: Double? = nil,
         completion: @escaping @Sendable (Result<[MapBranchGraphQL], Error>) -> Void
     ) {
-        // Capturar apolloClient antes del Task para evitar data races
-        let client = apolloClient
-
-        // Capturar valores del Main Actor en el contexto principal
-        Task { @MainActor in
-            let jwt = AuthManager.shared.getAccessToken()
-            let branchType = BranchTypeManager.shared.selectedType.rawValue
-
-            let query = LlegoAPI.GetBranchesQuery(
-                first: 100,
-                after: .none,
-                businessId: businessId.map { .some($0) } ?? .none,
-                tipo: LlegoAPI.BranchTipo(rawValue: branchType.uppercased()).map { .some(GraphQLEnum($0)) }
-                    ?? .none,
-                radiusKm: radiusKm.map { .some($0) } ?? .none,
-                productCategoryId: productCategoryId.map { .some($0) } ?? .none,
-                jwt: jwt.map { .some($0) } ?? .none
-            )
-
-            client.fetchCompat(query: query, cachePolicy: .returnCacheDataAndFetch) { result in
-                switch result {
-                case .success(let graphQLResult):
-                    if let errors = graphQLResult.errors {
-                        print("❌ GraphQL Errors:")
-                        errors.forEach { error in
-                            print("  - \(error.localizedDescription)")
-                        }
-                        completion(
-                            .failure(
-                                NSError(
-                                    domain: "GraphQL", code: -1,
-                                    userInfo: [NSLocalizedDescriptionKey: "GraphQL errors occurred"]
-                                )))
-                        return
-                    }
-
-                    guard let data = graphQLResult.data else {
-                        print("⚠️ No branch data received")
-                        completion(.success([]))
-                        return
-                    }
-
-                    // Map GraphQL branches to our model
-                    let mappedBranches = data.branches.edges.map { edge in
-                        MapBranchGraphQL(
-                            id: edge.node.id,
-                            businessId: edge.node.businessId,
-                            name: edge.node.name,
-                            address: edge.node.address ?? "",
-                            coordinates: MapCoordinatesGraphQL(
-                                type: edge.node.coordinates.type,
-                                coordinates: edge.node.coordinates.coordinates
-                            ),
-                            phone: edge.node.phone,
-                            status: edge.node.status ?? "",
-                            avatarUrl: edge.node.avatarUrl,
-                            avatarUrlBaja: edge.node.avatarUrlBaja,
-                            avatarUrlAlta: edge.node.avatarUrlAlta,
-                            coverUrl: edge.node.coverUrl,
-                            coverUrlBaja: edge.node.coverUrlBaja,
-                            coverUrlAlta: edge.node.coverUrlAlta,
-                            deliveryRadius: edge.node.deliveryRadius,
-                            createdAt: edge.node.createdAt,
-                            score: edge.node.score,
-                            distanceKm: edge.node.distanceKm
-                        )
-                    }
-
-                    print("✅ Fetched \(mappedBranches.count) branches from GraphQL")
-                    completion(.success(mappedBranches))
-
-                case .failure(let error):
-                    print("❌ Network Error: \(error.localizedDescription)")
-                    completion(.failure(error))
-                }
-            }
+        let branchType = BranchTypeManager.shared.selectedType.rawValue
+        SharedApi.deliver(to: completion) {
+            try await SharedApi.optionallyAuthenticated { jwt, tokenType in
+                try await Api.shared.fetchBranches(
+                    accessToken: jwt, tokenType: tokenType, first: 100, after: nil, businessId: businessId,
+                    branchType: branchType, radiusKm: radiusKm, productCategoryId: productCategoryId,
+                    productsLimit: 0, availableProductsOnly: false, cacheFallback: true)
+            }.branches.map(MapBranchGraphQL.init(shared:))
         }
+    }
+}
+
+extension MapBranchGraphQL {
+    fileprivate init(shared branch: ExportedKotlinPackages.cu.llego.shared.catalog.Branch) {
+        self.init(
+            id: branch.id, businessId: branch.businessId, name: branch.name, address: branch.address ?? "",
+            coordinates: MapCoordinatesGraphQL(
+                type: "Point", coordinates: branch.location.map { [$0.longitude, $0.latitude] } ?? []),
+            phone: branch.phone, status: branch.status ?? "",
+            avatarUrl: branch.avatarUrl, avatarUrlBaja: branch.avatarUrlBaja, avatarUrlAlta: branch.avatarUrlAlta,
+            coverUrl: branch.coverUrl, coverUrlBaja: branch.coverUrlBaja, coverUrlAlta: branch.coverUrlAlta,
+            deliveryRadius: branch.deliveryRadius, createdAt: "", score: branch.score,
+            distanceKm: branch.distanceKm)
     }
 }
 

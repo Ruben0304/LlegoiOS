@@ -1,11 +1,13 @@
-import Apollo
-import Combine
+import ExportedKotlinPackages
 import Foundation
+import LlegoShared
 import UIKit
 
 @MainActor
 class CartRepository {
-    private let apolloClient = ApolloClientManager.shared.apollo
+    private typealias Api = ExportedKotlinPackages.cu.llego.shared.api.CheckoutApi
+    private typealias Products = ExportedKotlinPackages.cu.llego.shared.api.ProductsApi
+
     private let cartManager = CartManager.shared
     private let authManager = AuthManager.shared
 
@@ -17,13 +19,8 @@ class CartRepository {
     ) {
         let localItems = cartManager.localItems
 
-        print("🔍 CartRepository: Fetching cart products...")
-        print("📋 Local items in cart: \(localItems.count)")
-        localItems.forEach { print("   - Product ID: '\($0.productId)' qty: \($0.quantity)") }
-
         // Si no hay items, retornar array vacío
         guard !localItems.isEmpty else {
-            print("⚠️ CartRepository: No items in cart, returning empty array")
             completion(.success([]))
             return
         }
@@ -34,93 +31,60 @@ class CartRepository {
                 partial.ids.append(item.productId)
             }
         }.ids
-        print("🔎 Querying GraphQL for product IDs: \(productIds)")
+        SharedApi.deliver(to: completion) {
+            let products = try await SharedApi.optionallyAuthenticated {
+                try await Products.shared.fetchProductsByIds(accessToken: $0, tokenType: $1, ids: productIds)
+            }.products
 
-        let jwt = authManager.getAccessToken()
-
-        apolloClient.fetchCompat(
-            query: LlegoAPI.GetProductsByIdsQuery(
-                ids: productIds,
-                jwt: jwt.map { .some($0) } ?? .none
-            ),
-            cachePolicy: .fetchIgnoringCacheData  // Siempre datos frescos para el carrito
-        ) { result in
-            switch result {
-            case .success(let graphQLResult):
-                if let errors = graphQLResult.errors {
-                    print("❌ GraphQL Errors fetching cart products:")
-                    errors.forEach { print("  - \($0.localizedDescription)") }
-                    completion(
-                        .failure(
-                            NSError(
-                                domain: "GraphQL", code: -1,
-                                userInfo: [NSLocalizedDescriptionKey: "GraphQL errors"])))
-                    return
-                }
-
-                let data = graphQLResult.data?.productsByIds ?? []
-                guard !data.isEmpty else {
-                    completion(.success([]))
-                    return
-                }
-
-                // Mapear GraphQL products y combinar con cantidades locales.
-                // Soporta múltiples líneas para el mismo productId con variantes distintas.
-                let productsById = Dictionary(
-                    uniqueKeysWithValues: data.map { ($0.id, $0) })
-                let mappedProducts = localItems.compactMap { localItem -> CartProductGraphQL? in
-                    guard let productNode = productsById[localItem.productId] else {
-                        print(
-                            "⚠️ CartRepository: Product \(localItem.productId) no longer available in backend response"
-                        )
-                        return nil
-                    }
-
-                    let selected = localItem.selectedVariants
-                    let computedUnit = NSDecimalNumber(
-                        decimal: computeFinalUnitPrice(
-                            base: Decimal(productNode.price), selected: selected)
-                    ).doubleValue
-                    let resolvedBase = localItem.basePrice ?? productNode.price
-                    let resolvedUnit = localItem.finalUnitPrice ?? computedUnit
-                    let resolvedTotal = resolvedUnit * Double(localItem.quantity)
-
-                    return CartProductGraphQL(
-                        id: localItem.cartItemId,
-                        cartItemId: localItem.cartItemId,
-                        productId: productNode.id,
-                        comboGroupId: localItem.comboGroupId,
-                        comboId: localItem.comboId,
-                        comboName: localItem.comboName,
-                        comboComponentSlotId: localItem.comboComponentSlotId,
-                        comboComponentSlotName: localItem.comboComponentSlotName,
-                        comboComponentOrder: localItem.comboComponentOrder,
-                        comboModifierNames: localItem.comboModifierNames,
-                        branchId: productNode.branchId,
-                        name: productNode.name,
-                        description: "",
-                        weight: productNode.weight,
-                        basePrice: resolvedBase,
-                        finalUnitPrice: resolvedUnit,
-                        finalTotalPrice: resolvedTotal,
-                        currency: productNode.currency,
-                        convertedPrice: productNode.convertedPrice,
-                        convertedCurrency: productNode.convertedCurrency,
-                        exchangeRate: productNode.exchangeRate,
-                        image: productNode.imageUrlMuyBaja,
-                        availability: productNode.availability,
-                        quantity: localItem.quantity,
-                        businessName: productNode.business?.name ?? "Tienda",
-                        selectedVariants: selected
+            // Combina los productos del backend con las cantidades locales.
+            // Soporta múltiples líneas para el mismo productId con variantes distintas.
+            let productsById = Dictionary(
+                uniqueKeysWithValues: products.map { ($0.id, $0) })
+            return localItems.compactMap { localItem -> CartProductGraphQL? in
+                guard let productNode = productsById[localItem.productId] else {
+                    print(
+                        "⚠️ CartRepository: Product \(localItem.productId) no longer available in backend response"
                     )
+                    return nil
                 }
 
-                print("✅ Fetched \(mappedProducts.count) cart products from GraphQL")
-                completion(.success(mappedProducts))
+                let selected = localItem.selectedVariants
+                let computedUnit = NSDecimalNumber(
+                    decimal: computeFinalUnitPrice(
+                        base: Decimal(productNode.price), selected: selected)
+                ).doubleValue
+                let resolvedBase = localItem.basePrice ?? productNode.price
+                let resolvedUnit = localItem.finalUnitPrice ?? computedUnit
+                let resolvedTotal = resolvedUnit * Double(localItem.quantity)
 
-            case .failure(let error):
-                print("❌ Network error fetching cart products: \(error.localizedDescription)")
-                completion(.failure(error))
+                return CartProductGraphQL(
+                    id: localItem.cartItemId,
+                    cartItemId: localItem.cartItemId,
+                    productId: productNode.id,
+                    comboGroupId: localItem.comboGroupId,
+                    comboId: localItem.comboId,
+                    comboName: localItem.comboName,
+                    comboComponentSlotId: localItem.comboComponentSlotId,
+                    comboComponentSlotName: localItem.comboComponentSlotName,
+                    comboComponentOrder: localItem.comboComponentOrder,
+                    comboModifierNames: localItem.comboModifierNames,
+                    branchId: productNode.branchId,
+                    name: productNode.name,
+                    description: "",
+                    weight: productNode.weight ?? "",
+                    basePrice: resolvedBase,
+                    finalUnitPrice: resolvedUnit,
+                    finalTotalPrice: resolvedTotal,
+                    currency: productNode.currency,
+                    convertedPrice: productNode.convertedPrice,
+                    convertedCurrency: productNode.convertedCurrency,
+                    exchangeRate: productNode.exchangeRate.map { Int($0) },
+                    image: productNode.imageUrl,
+                    availability: productNode.available,
+                    quantity: localItem.quantity,
+                    businessName: productNode.business?.name ?? "Tienda",
+                    selectedVariants: selected
+                )
             }
         }
     }
@@ -132,74 +96,39 @@ class CartRepository {
         branchId: String,
         completion: @escaping @Sendable (Result<BranchCurrencyInfo, Error>) -> Void
     ) {
-        apolloClient.fetchCompat(
-            query: LlegoAPI.GetBranchDetailQuery(id: branchId),
-            cachePolicy: .fetchIgnoringCacheData
-        ) { result in
-            switch result {
-            case .success(let graphQLResult):
-                if let errors = graphQLResult.errors, let firstError = errors.first {
-                    completion(.failure(firstError))
-                    return
-                }
-                let branch = graphQLResult.data?.branch
-                completion(
-                    .success(
-                        BranchCurrencyInfo(
-                            acceptedCurrency: branch?.acceptedCurrency?.value?.rawValue,
-                            exchangeRate: branch?.exchangeRate
-                        )))
-
-            case .failure(let error):
-                completion(.failure(error))
-            }
+        SharedApi.deliver(to: completion) {
+            let info = try await self.branchInfo(branchId)
+            return BranchCurrencyInfo(
+                acceptedCurrency: info.acceptedCurrency, exchangeRate: info.exchangeRate.map { Int($0) })
         }
     }
 
-    /// Obtener el schedule y si la sucursal acepta pedidos, para validar el checkout.
-    /// Reutiliza GetBranchDetailQuery. Va siempre a red (no a caché): la tienda puede
-    /// haber pausado los pedidos desde que el usuario vio su ficha.
+    /// Siempre va a la red: la tienda puede haber cambiado desde que el usuario vio su ficha.
+    private func branchInfo(_ branchId: String) async throws
+        -> ExportedKotlinPackages.cu.llego.shared.checkout.BranchCheckoutInfo
+    {
+        let info = try await SharedApi.optionallyAuthenticated {
+            try await Api.shared.fetchBranchInfo(accessToken: $0, tokenType: $1, branchId: branchId)
+        }.info
+        guard let info else {
+            throw NSError(domain: "CartRepository", code: -1,
+                          userInfo: [NSLocalizedDescriptionKey: "No se encontró la sucursal"])
+        }
+        return info
+    }
+
+    /// Horario y si la sucursal acepta pedidos, para validar el checkout; nil si ya no existe.
+    /// Va siempre a la red: la tienda puede haber pausado los pedidos desde que el usuario vio su ficha.
     func fetchBranchOrderingInfo(
         branchId: String,
         completion: @escaping @Sendable (Result<BranchOrderingInfo?, Error>) -> Void
     ) {
-        apolloClient.fetchCompat(
-            query: LlegoAPI.GetBranchDetailQuery(id: branchId),
-            cachePolicy: .fetchIgnoringCacheData
-        ) { result in
-            switch result {
-            case .success(let graphQLResult):
-                guard let gqlBranch = graphQLResult.data?.branch else {
-                    completion(.success(nil))
-                    return
-                }
-                let gqlSchedule = gqlBranch.schedule
-                let schedule = BranchSchedule(
-                    days: gqlSchedule.days.map { d in
-                        DaySchedule(
-                            day: d.day, isOpen: d.isOpen,
-                            hours: d.hours.map { h in TimeRange(open: h.open, close: h.close) }
-                        )
-                    },
-                    temporaryStatus: gqlSchedule.temporaryStatus.map { ts in
-                        BranchTemporaryStatus(
-                            temporallyClosed: ts.temporallyClosed,
-                            temporallyOpen: ts.temporallyOpen,
-                            reason: ts.reason,
-                            date: ts.date,
-                            openTime: ts.openTime,
-                            closeTime: ts.closeTime
-                        )
-                    }
-                )
-                completion(
-                    .success(
-                        BranchOrderingInfo(
-                            schedule: schedule,
-                            acceptingOrders: gqlBranch.acceptingOrders
-                        )))
-            case .failure(let error):
-                completion(.failure(error))
+        SharedApi.deliver(to: completion) {
+            try await SharedApi.optionallyAuthenticated {
+                try await ExportedKotlinPackages.cu.llego.shared.api.BranchesApi.shared.fetchBranchDetail(
+                    accessToken: $0, tokenType: $1, id: branchId)
+            }.branch.map {
+                BranchOrderingInfo(schedule: BranchSchedule(shared: $0.schedule), acceptingOrders: $0.acceptingOrders)
             }
         }
     }
@@ -212,35 +141,9 @@ class CartRepository {
                 Result<(businessId: String, branchId: String, branchName: String), Error>
             ) -> Void
     ) {
-        apolloClient.fetchCompat(
-            query: LlegoAPI.GetBranchDetailQuery(id: branchId),
-            cachePolicy: .fetchIgnoringCacheData
-        ) { result in
-            switch result {
-            case .success(let graphQLResult):
-                if let errors = graphQLResult.errors, let firstError = errors.first {
-                    completion(.failure(firstError))
-                    return
-                }
-                guard let branch = graphQLResult.data?.branch else {
-                    completion(
-                        .failure(
-                            NSError(
-                                domain: "CartRepository",
-                                code: -1,
-                                userInfo: [NSLocalizedDescriptionKey: "No se encontró la sucursal"]
-                            )))
-                    return
-                }
-                completion(
-                    .success(
-                        (
-                            businessId: branch.businessId, branchId: branch.id,
-                            branchName: branch.name
-                        )))
-            case .failure(let error):
-                completion(.failure(error))
-            }
+        SharedApi.deliver(to: completion) {
+            let info = try await self.branchInfo(branchId)
+            return (businessId: info.businessId, branchId: info.branchId, branchName: info.name)
         }
     }
 
@@ -253,83 +156,19 @@ class CartRepository {
         deliveryLongitude: Double? = nil,
         completion: @escaping @Sendable (Result<DeliveryFeeEstimate, Error>) -> Void
     ) {
-        let client = apolloClient
-
-        Task { @MainActor in
-            guard let jwt = authManager.getAccessToken() else {
-                print("❌ CartRepository: No JWT available for delivery fee estimation")
-                completion(
-                    .failure(
-                        NSError(
-                            domain: "CartRepository",
-                            code: -1,
-                            userInfo: [NSLocalizedDescriptionKey: "No hay sesión activa"]
-                        )))
-                return
+        SharedApi.deliver(to: completion) {
+            let fee = try await SharedApi.authenticated {
+                try await Api.shared.estimateDeliveryFee(
+                    accessToken: $0, tokenType: $1, branchId: branchId,
+                    latitude: deliveryLatitude, longitude: deliveryLongitude)
+            }.fee
+            guard let fee else {
+                throw NSError(domain: "CartRepository", code: -2,
+                              userInfo: [NSLocalizedDescriptionKey: "No se recibieron datos de envío"])
             }
-
-            print("🚚 CartRepository: Estimating delivery fee for branch \(branchId)...")
-
-            client.fetchCompat(
-                query: LlegoAPI.EstimateDeliveryFeeQuery(
-                    branchId: branchId,
-                    jwt: jwt,
-                    latitude: deliveryLatitude.map { .some($0) } ?? .none,
-                    longitude: deliveryLongitude.map { .some($0) } ?? .none
-                ),
-                cachePolicy: .fetchIgnoringCacheData
-            ) { result in
-                switch result {
-                case .success(let graphQLResult):
-                    if let errors = graphQLResult.errors {
-                        print("❌ GraphQL Errors estimating delivery fee:")
-                        errors.forEach { print("  - \($0.localizedDescription)") }
-                        completion(
-                            .failure(
-                                NSError(
-                                    domain: "GraphQL",
-                                    code: -1,
-                                    userInfo: [
-                                        NSLocalizedDescriptionKey: errors.first?
-                                            .localizedDescription ?? "Error estimando envío"
-                                    ]
-                                )))
-                        return
-                    }
-
-                    guard let data = graphQLResult.data?.estimateDeliveryFee else {
-                        print("❌ CartRepository: No delivery fee data returned")
-                        completion(
-                            .failure(
-                                NSError(
-                                    domain: "CartRepository",
-                                    code: -2,
-                                    userInfo: [
-                                        NSLocalizedDescriptionKey: "No se recibieron datos de envío"
-                                    ]
-                                )))
-                        return
-                    }
-
-                    let estimate = DeliveryFeeEstimate(
-                        deliveryFee: data.deliveryFee,
-                        currency: data.currency,
-                        distanceKm: data.distanceKm,
-                        zoneName: data.zoneName,
-                        branchId: data.branchId,
-                        branchName: data.branchName
-                    )
-
-                    print(
-                        "✅ Delivery fee estimated: \(estimate.deliveryFee) \(estimate.currency) (distance: \(estimate.distanceKm) km, zone: \(estimate.zoneName ?? "N/A"))"
-                    )
-                    completion(.success(estimate))
-
-                case .failure(let error):
-                    print("❌ Network error estimating delivery fee: \(error.localizedDescription)")
-                    completion(.failure(error))
-                }
-            }
+            return DeliveryFeeEstimate(
+                deliveryFee: fee.amount, currency: fee.currency, distanceKm: fee.distanceKm,
+                zoneName: fee.zoneName, branchId: fee.branchId, branchName: fee.branchName)
         }
     }
 
@@ -339,34 +178,8 @@ class CartRepository {
     func fetchServiceFeeRate(
         completion: @escaping @Sendable (Result<Double, Error>) -> Void
     ) {
-        let client = apolloClient
-
-        client.fetchCompat(
-            query: LlegoAPI.GetServiceFeeRateQuery(),
-            cachePolicy: .fetchIgnoringCacheData
-        ) { result in
-            switch result {
-            case .success(let graphQLResult):
-                if let errors = graphQLResult.errors {
-                    print("❌ GraphQL Errors fetching service fee rate:")
-                    errors.forEach { print("  - \($0.localizedDescription)") }
-                    completion(
-                        .failure(
-                            NSError(
-                                domain: "GraphQL", code: -1,
-                                userInfo: [NSLocalizedDescriptionKey: "Error obteniendo cargo de servicio"]
-                            )))
-                    return
-                }
-                if let rate = graphQLResult.data?.getServiceFeeRate {
-                    completion(.success(rate))
-                } else {
-                    completion(.success(0.10))  // fallback por defecto
-                }
-            case .failure(let error):
-                print("❌ Network error fetching service fee rate: \(error.localizedDescription)")
-                completion(.failure(error))
-            }
+        SharedApi.deliver(to: completion) {
+            try await SharedApi.run(jwt: nil) { _ in try await Api.shared.fetchServiceFeeRate() }.rate
         }
     }
 
@@ -374,34 +187,8 @@ class CartRepository {
     func fetchDiscountedServiceFeeRate(
         completion: @escaping @Sendable (Result<Double, Error>) -> Void
     ) {
-        let client = apolloClient
-
-        client.fetchCompat(
-            query: LlegoAPI.GetDiscountedServiceFeeRateQuery(),
-            cachePolicy: .fetchIgnoringCacheData
-        ) { result in
-            switch result {
-            case .success(let graphQLResult):
-                if let errors = graphQLResult.errors {
-                    print("❌ GraphQL Errors fetching discounted service fee rate:")
-                    errors.forEach { print("  - \($0.localizedDescription)") }
-                    completion(
-                        .failure(
-                            NSError(
-                                domain: "GraphQL", code: -1,
-                                userInfo: [NSLocalizedDescriptionKey: "Error obteniendo cargo con descuento"]
-                            )))
-                    return
-                }
-                if let rate = graphQLResult.data?.getDiscountedServiceFeeRate {
-                    completion(.success(rate))
-                } else {
-                    completion(.success(0.05))  // fallback por defecto
-                }
-            case .failure(let error):
-                print("❌ Network error fetching discounted service fee rate: \(error.localizedDescription)")
-                completion(.failure(error))
-            }
+        SharedApi.deliver(to: completion) {
+            try await SharedApi.run(jwt: nil) { _ in try await Api.shared.fetchDiscountedServiceFeeRate() }.rate
         }
     }
 
@@ -410,84 +197,22 @@ class CartRepository {
     /// Obtener todos los productos de un branch para enviar a Apple Intelligence
     func fetchAllBranchProducts(
         branchId: String,
-        completion: @escaping @Sendable (Result<[ProductGraphQL], Error>) -> Void
+        completion: @escaping @Sendable (Result<[BranchProduct], Error>) -> Void
     ) {
-        let client = apolloClient
-
-        Task { @MainActor in
-            let jwt = authManager.getAccessToken()
-            let branchType = BranchTypeManager.shared.selectedType.rawValue
-
-            print("🔍 CartRepository: Fetching all products for branch: \(branchId)")
-
-            let query = LlegoAPI.GetProductsQuery(
-                first: Int32(100),  // Obtener hasta 100 productos
-                after: .none,
-                branchId: .some(branchId),
-                categoryId: .none,
-                availableOnly: .some(true),  // Solo productos disponibles
-                branchTipo: LlegoAPI.BranchTipo(rawValue: branchType.uppercased()).map {
-                    .some(GraphQLEnum($0))
-                } ?? .none,
-                radiusKm: .none,
-                jwt: jwt.map { .some($0) } ?? .none
-            )
-
-            client.fetchCompat(query: query, cachePolicy: .fetchIgnoringCacheData) { result in
-                switch result {
-                case .success(let graphQLResult):
-                    if let errors = graphQLResult.errors {
-                        print("❌ GraphQL Errors fetching branch products:")
-                        errors.forEach { print("  - \($0.localizedDescription)") }
-                        completion(
-                            .failure(
-                                NSError(
-                                    domain: "CartRepository",
-                                    code: -1,
-                                    userInfo: [
-                                        NSLocalizedDescriptionKey: "Error obteniendo productos"
-                                    ]
-                                )))
-                        return
-                    }
-
-                    guard let data = graphQLResult.data else {
-                        completion(.success([]))
-                        return
-                    }
-
-                    let products = data.products.edges.map { edge in
-                        ProductGraphQL(
-                            id: edge.node.id,
-                            branchId: edge.node.branchId,
-                            name: edge.node.name,
-                            price: edge.node.price,
-                            currency: edge.node.currency,
-                            imageUrl: edge.node.imageUrlBaja,
-                            availability: edge.node.availability,
-                            createdAt: edge.node.createdAt,
-                            businessName: edge.node.business?.name ?? "Tienda",
-                            distanceKm: edge.node.distanceKm,
-                            categoryId: edge.node.categoryId,
-                            categoryName: edge.node.category?.name
-                        )
-                    }
-
-                    print("✅ Fetched \(products.count) products from branch")
-                    completion(.success(products))
-
-                case .failure(let error):
-                    print("❌ Error fetching branch products: \(error.localizedDescription)")
-                    completion(.failure(error))
-                }
-            }
+        let branchType = BranchTypeManager.shared.selectedType.rawValue
+        SharedApi.deliver(to: completion) {
+            try await SharedApi.optionallyAuthenticated {
+                try await Products.shared.fetchProducts(
+                    accessToken: $0, tokenType: $1, first: 100, after: nil, branchId: branchId, categoryId: nil,
+                    availableOnly: true, branchType: branchType, radiusKm: nil, cacheFallback: false)
+            }.products.map { BranchProduct($0) }
         }
     }
 
     /// Filtrar productos por IDs devueltos por Apple Intelligence
     func filterProductsByIds(
         productIds: [String],
-        allProducts: [ProductGraphQL]
+        allProducts: [BranchProduct]
     ) -> [Product] {
         let productsDict = Dictionary(uniqueKeysWithValues: allProducts.map { ($0.id, $0) })
 
@@ -505,6 +230,24 @@ class CartRepository {
         }
     }
 
+    struct BranchProduct: Sendable {
+        let id: String
+        let name: String
+        let price: Double
+        let currency: String
+        let imageUrl: String
+        let businessName: String
+
+        init(_ product: ExportedKotlinPackages.cu.llego.shared.catalog.Product) {
+            id = product.id
+            name = product.name
+            price = product.price
+            currency = product.currency
+            imageUrl = product.imageUrl
+            businessName = product.business?.name ?? "Tienda"
+        }
+    }
+
     // MARK: - Cloud AI Recommendations
 
     /// Obtener recomendaciones de productos desde la API de Llego en la nube
@@ -517,87 +260,16 @@ class CartRepository {
         limit: Int = 6,
         completion: @escaping @Sendable (Result<[Product], Error>) -> Void
     ) {
-        let client = apolloClient
-
-        Task { @MainActor in
-            let jwt = authManager.getAccessToken()
-
-            print("🌐 [CartRepository] Obteniendo recomendaciones desde Llego Cloud")
-            print("🌐 [CartRepository] Product IDs: \(productIds)")
-            print("🌐 [CartRepository] Limit: \(limit)")
-
-            let query = LlegoAPI.GetProductRecommendationsQuery(
-                productIds: productIds,
-                limit: Int32(limit),
-                jwt: jwt.map { .some($0) } ?? .none
-            )
-
-            client.fetchCompat(query: query, cachePolicy: .fetchIgnoringCacheData) { result in
-                switch result {
-                case .success(let graphQLResult):
-                    if let errors = graphQLResult.errors {
-                        print("❌ [CartRepository] GraphQL Errors fetching recommendations:")
-                        errors.forEach { print("  - \($0.localizedDescription)") }
-                        completion(
-                            .failure(
-                                NSError(
-                                    domain: "CartRepository",
-                                    code: -1,
-                                    userInfo: [
-                                        NSLocalizedDescriptionKey:
-                                            "Error obteniendo recomendaciones"
-                                    ]
-                                )))
-                        return
-                    }
-
-                    guard let data = graphQLResult.data else {
-                        print("⚠️ [CartRepository] No data in recommendations response")
-                        completion(.success([]))
-                        return
-                    }
-
-                    guard let productRecommendations = data.productRecommendations else {
-                        print("⚠️ [CartRepository] No productRecommendations in response")
-                        completion(.success([]))
-                        return
-                    }
-
-                    let recommendations = productRecommendations.recommendations
-
-                    print("✅ [CartRepository] Reasoning: \(productRecommendations.reasoning)")
-                    print("✅ [CartRepository] Received \(recommendations.count) recommendations")
-
-                    // Mapear recomendaciones a Product
-                    let products = recommendations.compactMap { rec -> Product? in
-                        guard let product = rec.product else {
-                            print(
-                                "⚠️ [CartRepository] Recommendation without product: \(rec.productId)"
-                            )
-                            return nil
-                        }
-
-                        return Product(
-                            id: product.id,
-                            name: product.name,
-                            shop: "Tienda",  // El producto no incluye info de branch en el schema
-                            shopLogoUrl: "",
-                            weight: product.currency,
-                            price: "\(product.currency) \(product.price)",
-                            imageUrl: product.imageUrlBaja ?? ""
-                        )
-                    }
-
-                    print(
-                        "✅ [CartRepository] Mapped \(products.count) products from recommendations")
-                    completion(.success(products))
-
-                case .failure(let error):
-                    print(
-                        "❌ [CartRepository] Error fetching cloud recommendations: \(error.localizedDescription)"
-                    )
-                    completion(.failure(error))
-                }
+        SharedApi.deliver(to: completion) {
+            try await SharedApi.optionallyAuthenticated {
+                try await Api.shared.fetchRecommendations(
+                    accessToken: $0, tokenType: $1, productIds: productIds, limit: Int32(limit))
+            }.products.map {
+                Product(
+                    id: $0.id, name: $0.name,
+                    shop: "Tienda",  // La recomendación no incluye la tienda
+                    shopLogoUrl: "", weight: $0.currency, price: "\($0.currency) \($0.price)",
+                    imageUrl: $0.imageUrl)
             }
         }
     }
@@ -721,86 +393,7 @@ class CartRepository {
         limit: Int = 20,
         completion: @escaping @Sendable (Result<[Product], Error>) -> Void
     ) {
-        let client = apolloClient
-
-        Task { @MainActor in
-            let jwt = authManager.getAccessToken()
-
-            print("🌐 [CartRepository] Obteniendo candidatos desde Cloud")
-            print("🌐 [CartRepository] Product IDs: \(productIds)")
-            print("🌐 [CartRepository] Limit: \(limit)")
-
-            let query = LlegoAPI.GetProductRecommendationsQuery(
-                productIds: productIds,
-                limit: Int32(limit),
-                jwt: jwt.map { .some($0) } ?? .none
-            )
-
-            client.fetchCompat(query: query, cachePolicy: .fetchIgnoringCacheData) { result in
-                switch result {
-                case .success(let graphQLResult):
-                    if let errors = graphQLResult.errors {
-                        print("❌ [CartRepository] GraphQL Errors:")
-                        errors.forEach { print("  - \($0.localizedDescription)") }
-                        completion(
-                            .failure(
-                                NSError(
-                                    domain: "CartRepository",
-                                    code: -1,
-                                    userInfo: [
-                                        NSLocalizedDescriptionKey: "Error obteniendo candidatos"
-                                    ]
-                                )))
-                        return
-                    }
-
-                    guard let data = graphQLResult.data else {
-                        print("⚠️ [CartRepository] No data in cloud candidates response")
-                        completion(.success([]))
-                        return
-                    }
-
-                    guard let productRecommendations = data.productRecommendations else {
-                        print(
-                            "⚠️ [CartRepository] productRecommendations es nil (el backend no reconoce los productIds)"
-                        )
-                        completion(.success([]))
-                        return
-                    }
-
-                    let recommendations = productRecommendations.recommendations
-                    print("✅ [CartRepository] Received \(recommendations.count) candidatos")
-                    print("   Reasoning del backend: \(productRecommendations.reasoning)")
-                    recommendations.forEach { rec in
-                        print(
-                            "   - productId=\(rec.productId), name=\(rec.productName), hasProduct=\(rec.product != nil)"
-                        )
-                    }
-
-                    let products = recommendations.compactMap { rec -> Product? in
-                        guard let product = rec.product else {
-                            print("   ⚠️ rec.product es nil para productId=\(rec.productId)")
-                            return nil
-                        }
-                        return Product(
-                            id: product.id,
-                            name: product.name,
-                            shop: "Tienda",
-                            shopLogoUrl: "",
-                            weight: product.currency,
-                            price: "\(product.currency) \(product.price)",
-                            imageUrl: product.imageUrlBaja ?? ""
-                        )
-                    }
-
-                    completion(.success(products))
-
-                case .failure(let error):
-                    print("❌ [CartRepository] Error: \(error.localizedDescription)")
-                    completion(.failure(error))
-                }
-            }
-        }
+        fetchCloudRecommendations(productIds: productIds, limit: limit, completion: completion)
     }
 
     // MARK: - Branch Products for Apple Intelligence
@@ -822,67 +415,14 @@ class CartRepository {
         limit: Int = 50,
         completion: @escaping @Sendable (Result<[BranchProductForAI], Error>) -> Void
     ) {
-        let client = apolloClient
-
-        Task { @MainActor in
-            let jwt = authManager.getAccessToken()
-
-            print(
-                "🤖 [CartRepository] Fetching branch products for AI via productsFromSameBranch: productId=\(productId) (limit: \(limit))"
-            )
-
-            let query = LlegoAPI.GetBranchProductsForAIQuery(
-                productId: productId,
-                limit: Int32(limit),
-                jwt: jwt.map { .some($0) } ?? .none
-            )
-
-            client.fetchCompat(query: query, cachePolicy: .fetchIgnoringCacheData) { result in
-                switch result {
-                case .success(let graphQLResult):
-                    if let errors = graphQLResult.errors {
-                        print("❌ [CartRepository] GraphQL Errors fetching AI products:")
-                        errors.forEach { print("  - \($0.localizedDescription)") }
-                        completion(
-                            .failure(
-                                NSError(
-                                    domain: "CartRepository",
-                                    code: -1,
-                                    userInfo: [
-                                        NSLocalizedDescriptionKey:
-                                            "Error obteniendo productos para IA"
-                                    ]
-                                )))
-                        return
-                    }
-
-                    guard let data = graphQLResult.data else {
-                        completion(.success([]))
-                        return
-                    }
-
-                    let products = data.productsFromSameBranch.map { node in
-                        BranchProductForAI(
-                            id: node.id,
-                            name: node.name,
-                            description: node.description,
-                            price: node.price,
-                            currency: node.currency,
-                            imageUrl: node.imageUrlBaja
-                        )
-                    }
-
-                    print(
-                        "✅ [CartRepository] Fetched \(products.count) products for AI from same branch"
-                    )
-                    completion(.success(products))
-
-                case .failure(let error):
-                    print(
-                        "❌ [CartRepository] Error fetching AI products: \(error.localizedDescription)"
-                    )
-                    completion(.failure(error))
-                }
+        SharedApi.deliver(to: completion) {
+            try await SharedApi.optionallyAuthenticated {
+                try await Api.shared.fetchSameBranchProducts(
+                    accessToken: $0, tokenType: $1, productId: productId, limit: Int32(limit))
+            }.products.map {
+                BranchProductForAI(
+                    id: $0.id, name: $0.name, description: $0.details ?? "", price: $0.price,
+                    currency: $0.currency, imageUrl: $0.imageUrl)
             }
         }
     }

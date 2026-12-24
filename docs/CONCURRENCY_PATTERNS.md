@@ -1,5 +1,8 @@
 # Concurrency Patterns - Main Actor y Task
 
+> **Diciembre de 2026:** la red ya no usa Apollo iOS sino LlegoShared. Los ejemplos con `apolloClient` son históricos:
+> el patrón vigente está en [CLAUDE.md](../CLAUDE.md), «Llamadas a LlegoShared desde Repositories».
+
 Guía completa sobre concurrencia, Main Actor y Swift 6 strict concurrency en LlegoiOS.
 
 ## Problema: Data Races con @MainActor

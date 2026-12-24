@@ -1,6 +1,7 @@
-import Foundation
 import Combine
-import Apollo
+import ExportedKotlinPackages
+import Foundation
+import LlegoShared
 
 @MainActor
 class FavoritesManager: ObservableObject {
@@ -11,7 +12,6 @@ class FavoritesManager: ObservableObject {
 
     private let userDefaults = UserDefaults.standard
     private let favoritesKey = "llego_favorite_items"
-    private let apolloClient = ApolloClientManager.shared.apollo
 
     private init() {
         loadFavorites()
@@ -83,14 +83,10 @@ class FavoritesManager: ObservableObject {
     private func sendAddFavoriteMutation(productId: String) {
         Task {
             do {
-                // Obtener JWT si está disponible
-                let jwt = await AuthManager.shared.getAccessToken()
-
-                // Llamar a la mutation de manera asíncrona
-                _ = try await apolloClient.perform(mutation: LlegoAPI.AddFavoriteMutation(
-                    productId: productId,
-                    jwt: jwt.map { .some($0) } ?? .none
-                ))
+                _ = try await SharedApi.optionallyAuthenticated {
+                    try await ExportedKotlinPackages.cu.llego.shared.api.EngagementApi.shared.addFavorite(
+                        accessToken: $0, tokenType: $1, productId: productId)
+                }
 
                 print("📊 Favorite analytics sent for product: \(productId)")
             } catch {

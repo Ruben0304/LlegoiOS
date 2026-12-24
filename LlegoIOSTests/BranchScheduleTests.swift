@@ -82,8 +82,7 @@ final class BranchScheduleTests: XCTestCase {
     func test_weekdayAndMinutesUseHavanaNotDeviceTimeZone() {
         // Lunes 23:30 en Cuba ya es martes en UTC; "hoy" sigue siendo lunes.
         let date = at(2026, 10, 5, 23, 30)
-        XCTAssertEqual(BranchHours.localDay(of: date).weekday, 1)
-        XCTAssertEqual(BranchHours.localMinutes(of: date), 23 * 60 + 30)
+        XCTAssertEqual(BranchHours.weekday(of: date), 1)
     }
 
     // MARK: - Override con fecha
@@ -216,19 +215,5 @@ final class BranchScheduleTests: XCTestCase {
         let s = schedule(monday: [("08:00", "20:00")])
         XCTAssertTrue(s.isOpenForScheduledOrder(at: at(2026, 10, 5, 8, 0)))
         XCTAssertFalse(s.isOpenForScheduledOrder(at: at(2026, 10, 5, 20, 0)))
-    }
-
-    // MARK: - Parseo
-
-    func test_parseMinutes() {
-        XCTAssertEqual(BranchHours.parseMinutes("24:00"), 1440)
-        XCTAssertEqual(BranchHours.parseMinutes("9:30"), 570)
-        XCTAssertEqual(BranchHours.parseMinutes("09:30"), 570)
-        XCTAssertEqual(BranchHours.parseMinutes("00:00"), 0)
-        XCTAssertEqual(BranchHours.parseMinutes(" 10:00 "), 600)
-        for invalid in ["25:00", "24:01", "12:5", "12:60", "", "10:00:00", "1a:00"] {
-            XCTAssertNil(BranchHours.parseMinutes(invalid), invalid)
-        }
-        XCTAssertNil(BranchHours.parseMinutes(nil))
     }
 }

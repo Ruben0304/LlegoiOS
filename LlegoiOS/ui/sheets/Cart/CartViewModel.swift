@@ -703,7 +703,7 @@ class CartViewModel: ObservableObject {
     /// Enviar productos a Apple Intelligence local para obtener sugerencias
     private func getSuggestionsFromAppleIntelligence(
         cartProducts: [CartProductGraphQL],
-        branchProducts: [ProductGraphQL]
+        branchProducts: [CartRepository.BranchProduct]
     ) async {
         do {
             // Preparar nombres de productos del carrito

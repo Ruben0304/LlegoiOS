@@ -13,8 +13,9 @@
 
 import Foundation
 import SwiftData
-import Apollo
 import Combine
+import ExportedKotlinPackages
+import LlegoShared
 import UIKit
 
 // MARK: - Sync State
@@ -67,7 +68,8 @@ final class OfflineSyncService: ObservableObject {
     /// Progreso de indexación vectorial 0.0–1.0 (solo durante fase .embeddings)
     @Published var embeddingProgress: Double = 0.0
 
-    private let apolloClient = ApolloClientManager.shared.apollo
+    private typealias Api = ExportedKotlinPackages.cu.llego.shared.api.SyncApi
+
     private var modelContext: ModelContext?
 
     private init() {}
@@ -189,95 +191,56 @@ final class OfflineSyncService: ObservableObject {
     /// Se usa como `since` para el próximo sync incremental y para podar
     /// localmente negocios/sucursales/productos que ya no existen.
     private func fetchCheckpoint() async throws -> SyncCheckpointSnapshot {
-        try await withCheckedThrowingContinuation { continuation in
-            apolloClient.fetchCompat(
-                query: LlegoAPI.SyncCheckpointQuery(),
-                cachePolicy: .fetchIgnoringCacheData
-            ) { result in
-                switch result {
-                case .success(let graphQLResult):
-                    guard let data = graphQLResult.data else {
-                        continuation.resume(throwing: OfflineError.noData)
-                        return
-                    }
-                    let cp = data.syncCheckpoint
-                    continuation.resume(returning: SyncCheckpointSnapshot(
-                        businessIds: Set(cp.businessIds),
-                        branchIds: Set(cp.branchIds),
-                        productIds: Set(cp.productIds),
-                        syncedAt: cp.syncedAt
-                    ))
-                case .failure(let error):
-                    continuation.resume(throwing: error)
-                }
-            }
-        }
+        let outcome = try await SharedApi.run(jwt: nil) { _ in try await Api.shared.fetchCheckpoint() }
+        guard let cp = outcome.checkpoint else { throw OfflineError.noData }
+        return SyncCheckpointSnapshot(
+            businessIds: Set(cp.businessIds),
+            branchIds: Set(cp.branchIds),
+            productIds: Set(cp.productIds),
+            syncedAt: cp.syncedAt
+        )
     }
 
     // MARK: - Private: Sync Businesses
 
     private func syncBusinesses(checkpoint: SyncCheckpointSnapshot) async throws {
-        print("🏪 syncBusinesses - Iniciando...")
         guard let ctx = modelContext else {
             print("❌ syncBusinesses - modelContext es nil")
             throw OfflineError.noContext
         }
 
         let since = loadCursor(key: SyncMetadata.businessesKey, ctx: ctx)
+        print("🏪 syncBusinesses - Iniciando (since: \(since ?? "nil"))...")
+        let businesses = try await SharedApi.run(jwt: nil) { _ in
+            try await Api.shared.fetchBusinesses(since: since)
+        }.businesses
+        print("🏪 syncBusinesses - Respuesta recibida: \(businesses.count) negocios (delta desde el último sync)")
 
-        return try await withCheckedThrowingContinuation { continuation in
-            print("🏪 syncBusinesses - Lanzando query Apollo (since: \(since ?? "nil"))...")
-            apolloClient.fetchCompat(
-                query: LlegoAPI.SyncBusinessesWithBranchesQuery(since: since.map { .some($0) } ?? .none),
-                cachePolicy: .fetchIgnoringCacheData
-            ) { [weak self] result in
-                print("🏪 syncBusinesses - Callback Apollo recibido, self nil: \(self == nil)")
-                Task { @MainActor in
-                    guard let self = self, let ctx = self.modelContext else { return }
-                    switch result {
-                    case .success(let graphQLResult):
-                        print("🏪 syncBusinesses - graphQLResult recibido, data: \(graphQLResult.data != nil ? "OK" : "nil"), errors: \(graphQLResult.errors?.map { $0.message ?? "" } ?? [])")
-                        guard let data = graphQLResult.data else {
-                            print("⚠️ syncBusinesses - data es nil, abortando sin guardar")
-                            continuation.resume()
-                            return
-                        }
-
-                        print("🏪 syncBusinesses - Respuesta recibida: \(data.syncBusinessesWithBranches.count) negocios (delta desde el último sync)")
-
-                        do {
-                            for biz in data.syncBusinessesWithBranches {
-                                let localBiz = self.upsertBusiness(from: biz, ctx: ctx)
-                                for branch in biz.branches {
-                                    self.upsertBranch(from: branch, business: localBiz, ctx: ctx)
-                                }
-                            }
-                            try ctx.save()
-
-                            // Eliminar negocios/sucursales que ya no existen en el servidor
-                            self.pruneRemovedBusinessesAndBranches(checkpoint: checkpoint, ctx: ctx)
-
-                            let totalBusinesses = (try? ctx.fetch(FetchDescriptor<LocalBusiness>()))?.count ?? 0
-                            let totalBranches = (try? ctx.fetch(FetchDescriptor<LocalBranch>()))?.count ?? 0
-                            self.updateMetadata(key: SyncMetadata.businessesKey, count: totalBusinesses, serverSince: checkpoint.syncedAt, ctx: ctx)
-
-                            print("💾 syncBusinesses - Guardado OK. En BD: \(totalBusinesses) negocios, \(totalBranches) sucursales")
-                            continuation.resume()
-                        } catch {
-                            print("❌ syncBusinesses - Error al guardar: \(error)")
-                            continuation.resume(throwing: error)
-                        }
-
-                    case .failure(let error):
-                        continuation.resume(throwing: error)
-                    }
+        do {
+            for biz in businesses {
+                let localBiz = upsertBusiness(from: biz, ctx: ctx)
+                for branch in biz.branches {
+                    upsertBranch(from: branch, business: localBiz, ctx: ctx)
                 }
             }
+            try ctx.save()
+        } catch {
+            print("❌ syncBusinesses - Error al guardar: \(error)")
+            throw error
         }
+
+        // Eliminar negocios/sucursales que ya no existen en el servidor
+        pruneRemovedBusinessesAndBranches(checkpoint: checkpoint, ctx: ctx)
+
+        let totalBusinesses = (try? ctx.fetch(FetchDescriptor<LocalBusiness>()))?.count ?? 0
+        let totalBranches = (try? ctx.fetch(FetchDescriptor<LocalBranch>()))?.count ?? 0
+        updateMetadata(key: SyncMetadata.businessesKey, count: totalBusinesses, serverSince: checkpoint.syncedAt, ctx: ctx)
+
+        print("💾 syncBusinesses - Guardado OK. En BD: \(totalBusinesses) negocios, \(totalBranches) sucursales")
     }
 
     private func upsertBusiness(
-        from biz: LlegoAPI.SyncBusinessesWithBranchesQuery.Data.SyncBusinessesWithBranch,
+        from biz: ExportedKotlinPackages.cu.llego.shared.catalog.SyncedBusiness,
         ctx: ModelContext
     ) -> LocalBusiness {
         let bizId = biz.id
@@ -288,10 +251,10 @@ final class OfflineSyncService: ObservableObject {
             existing.globalRating = biz.globalRating
             existing.avatar = biz.avatar
             existing.avatarUrl = biz.avatarUrl
-            existing.businessDescription = biz.description
-            existing.tags = biz.tags ?? []
+            existing.businessDescription = biz.details
+            existing.tags = biz.tags
             existing.isActive = biz.isActive
-            existing.createdAt = "\(biz.createdAt)"
+            existing.createdAt = biz.createdAt
             return existing
         }
 
@@ -301,23 +264,23 @@ final class OfflineSyncService: ObservableObject {
             globalRating: biz.globalRating,
             avatar: biz.avatar,
             avatarUrl: biz.avatarUrl,
-            businessDescription: biz.description,
-            tags: biz.tags ?? [],
+            businessDescription: biz.details,
+            tags: biz.tags,
             isActive: biz.isActive,
-            createdAt: "\(biz.createdAt)"
+            createdAt: biz.createdAt
         )
         ctx.insert(localBiz)
         return localBiz
     }
 
     private func upsertBranch(
-        from branch: LlegoAPI.SyncBusinessesWithBranchesQuery.Data.SyncBusinessesWithBranch.Branch,
+        from branch: ExportedKotlinPackages.cu.llego.shared.catalog.SyncedBranch,
         business: LocalBusiness,
         ctx: ModelContext
     ) {
         let branchId = branch.id
-        let lat = branch.coordinates.coordinates.count > 1 ? branch.coordinates.coordinates[1] : 0.0
-        let lon = branch.coordinates.coordinates.count > 0 ? branch.coordinates.coordinates[0] : 0.0
+        let lat = branch.location?.latitude ?? 0
+        let lon = branch.location?.longitude ?? 0
         let descriptor = FetchDescriptor<LocalBranch>(predicate: #Predicate { $0.id == branchId })
 
         if let existing = (try? ctx.fetch(descriptor))?.first {
@@ -340,7 +303,7 @@ final class OfflineSyncService: ObservableObject {
             existing.coverUrl = branch.coverUrl
             existing.tipos = branch.tipos
             existing.deliveryRadius = branch.deliveryRadius
-            existing.createdAt = "\(branch.createdAt)"
+            existing.createdAt = branch.createdAt
             existing.business = business
 
             if searchableTextChanged {
@@ -365,7 +328,7 @@ final class OfflineSyncService: ObservableObject {
             coverUrl: branch.coverUrl,
             tipos: branch.tipos,
             deliveryRadius: branch.deliveryRadius,
-            createdAt: "\(branch.createdAt)"
+            createdAt: branch.createdAt
         )
         localBranch.business = business
         ctx.insert(localBranch)
@@ -391,71 +354,48 @@ final class OfflineSyncService: ObservableObject {
         guard let ctx = modelContext else { throw OfflineError.noContext }
 
         let since = loadCursor(key: SyncMetadata.productsKey, ctx: ctx)
+        let products = try await SharedApi.run(jwt: nil) { _ in
+            try await Api.shared.fetchProducts(since: since)
+        }.products
+        print("📦 syncProducts - Respuesta recibida: \(products.count) productos (delta desde el último sync)")
 
-        return try await withCheckedThrowingContinuation { continuation in
-            apolloClient.fetchCompat(
-                query: LlegoAPI.SyncProductsQuery(
-                    availableOnly: .some(true),
-                    since: since.map { .some($0) } ?? .none
-                ),
-                cachePolicy: .fetchIgnoringCacheData
-            ) { [weak self] result in
-                Task { @MainActor in
-                    guard let self = self, let ctx = self.modelContext else { return }
-                    switch result {
-                    case .success(let graphQLResult):
-                        guard let data = graphQLResult.data else {
-                            continuation.resume()
-                            return
-                        }
-
-                        print("📦 syncProducts - Respuesta recibida: \(data.syncProducts.count) productos (delta desde el último sync)")
-
-                        do {
-                            for p in data.syncProducts {
-                                self.upsertProduct(from: p, ctx: ctx)
-                            }
-                            try ctx.save()
-
-                            // Eliminar productos que ya no existen/dejaron de estar disponibles
-                            self.pruneRemovedProducts(checkpoint: checkpoint, ctx: ctx)
-
-                            let totalProducts = (try? ctx.fetch(FetchDescriptor<LocalProduct>()))?.count ?? 0
-                            self.updateMetadata(key: SyncMetadata.productsKey, count: totalProducts, serverSince: checkpoint.syncedAt, ctx: ctx)
-
-                            print("💾 syncProducts - Guardado OK. En BD: \(totalProducts) productos")
-                            continuation.resume()
-                        } catch {
-                            print("❌ syncProducts - Error al guardar: \(error)")
-                            continuation.resume(throwing: error)
-                        }
-
-                    case .failure(let error):
-                        continuation.resume(throwing: error)
-                    }
-                }
+        do {
+            for p in products {
+                upsertProduct(from: p, ctx: ctx)
             }
+            try ctx.save()
+        } catch {
+            print("❌ syncProducts - Error al guardar: \(error)")
+            throw error
         }
+
+        // Eliminar productos que ya no existen/dejaron de estar disponibles
+        pruneRemovedProducts(checkpoint: checkpoint, ctx: ctx)
+
+        let totalProducts = (try? ctx.fetch(FetchDescriptor<LocalProduct>()))?.count ?? 0
+        updateMetadata(key: SyncMetadata.productsKey, count: totalProducts, serverSince: checkpoint.syncedAt, ctx: ctx)
+
+        print("💾 syncProducts - Guardado OK. En BD: \(totalProducts) productos")
     }
 
-    private func upsertProduct(from p: LlegoAPI.SyncProductsQuery.Data.SyncProduct, ctx: ModelContext) {
+    private func upsertProduct(from p: ExportedKotlinPackages.cu.llego.shared.catalog.SyncedProduct, ctx: ModelContext) {
         let productId = p.id
         let descriptor = FetchDescriptor<LocalProduct>(predicate: #Predicate { $0.id == productId })
 
         if let existing = (try? ctx.fetch(descriptor))?.first {
-            let searchableTextChanged = existing.name != p.name || existing.productDescription != p.description
+            let searchableTextChanged = existing.name != p.name || existing.productDescription != p.details
 
             existing.branchId = p.branchId
             existing.name = p.name
-            existing.productDescription = p.description
+            existing.productDescription = p.details
             existing.weight = p.weight
             existing.price = p.price
             existing.currency = p.currency
             existing.image = p.image
             existing.imageUrl = p.imageUrl
-            existing.availability = p.availability
+            existing.availability = p.available
             existing.categoryId = p.categoryId
-            existing.createdAt = "\(p.createdAt)"
+            existing.createdAt = p.createdAt
 
             if searchableTextChanged {
                 existing.embeddingData = nil
@@ -467,15 +407,15 @@ final class OfflineSyncService: ObservableObject {
             id: p.id,
             branchId: p.branchId,
             name: p.name,
-            productDescription: p.description,
+            productDescription: p.details,
             weight: p.weight,
             price: p.price,
             currency: p.currency,
             image: p.image,
             imageUrl: p.imageUrl,
-            availability: p.availability,
+            availability: p.available,
             categoryId: p.categoryId,
-            createdAt: "\(p.createdAt)"
+            createdAt: p.createdAt
         )
         ctx.insert(localProduct)
     }
@@ -491,101 +431,63 @@ final class OfflineSyncService: ObservableObject {
     // MARK: - Private: Sync Images
 
     private func syncImages(quality: OfflineImageQuality, checkpoint: SyncCheckpointSnapshot) async throws {
-        print("🖼️ syncImages - Iniciando (calidad: \(quality.rawValue))...")
         guard let ctx = modelContext else {
             print("❌ syncImages - modelContext es nil")
             throw OfflineError.noContext
         }
 
         let since = loadCursor(key: SyncMetadata.imagesKey, ctx: ctx)
+        print("🖼️ syncImages - Iniciando (calidad: \(quality.rawValue), since: \(since ?? "nil"))...")
+        let images = try await SharedApi.run(jwt: nil) { _ in
+            try await Api.shared.fetchImages(original: quality == .original, since: since)
+        }.images
+        print("🖼️ syncImages - \(images.count) imágenes recibidas (delta desde el último sync)")
 
-        let qualities: GraphQLNullable<[GraphQLEnum<LlegoAPI.ImageQuality>]>
-        switch quality {
-        case .baja:
-            qualities = .some([.init(.baja)])
-        case .original:
-            qualities = .some([.init(.original)])
-        }
-
-        return try await withCheckedThrowingContinuation { continuation in
-            print("🖼️ syncImages - Lanzando query Apollo (since: \(since ?? "nil"))...")
-            apolloClient.fetchCompat(
-                query: LlegoAPI.SyncImagesQuery(
-                    entityType: .none,
-                    entityIds: .none,
-                    qualities: qualities,
-                    since: since.map { .some($0) } ?? .none
-                ),
-                cachePolicy: .fetchIgnoringCacheData
-            ) { [weak self] result in
-                Task { @MainActor in
-                    guard let self = self, let ctx = self.modelContext else { return }
-                    switch result {
-                    case .success(let graphQLResult):
-                        print("🖼️ syncImages - Callback recibido, data: \(graphQLResult.data != nil ? "OK" : "nil"), errors: \(graphQLResult.errors?.map { $0.message ?? "" } ?? [])")
-                        guard let data = graphQLResult.data else {
-                            print("⚠️ syncImages - data es nil, abortando")
-                            continuation.resume()
-                            return
-                        }
-
-                        print("🖼️ syncImages - \(data.syncImages.count) imágenes recibidas (delta desde el último sync)")
-
-                        // Actualizar/insertar registros de imágenes con URLs
-                        var inserted = 0, updated = 0
-                        for img in data.syncImages {
-                            let imgId = "\(img.entityId)_\(img.entityType)"
-                            let descriptor = FetchDescriptor<LocalImage>(
-                                predicate: #Predicate { $0.id == imgId }
-                            )
-                            if let existing = try? ctx.fetch(descriptor).first {
-                                existing.bajaUrl = img.urls.baja
-                                existing.originalUrl = img.urls.original
-                                updated += 1
-                            } else {
-                                let localImg = LocalImage(
-                                    entityId: img.entityId,
-                                    entityType: img.entityType,
-                                    imagePath: img.imagePath,
-                                    bajaUrl: img.urls.baja,
-                                    originalUrl: img.urls.original
-                                )
-                                ctx.insert(localImg)
-                                inserted += 1
-                            }
-                        }
-
-                        do {
-                            try ctx.save()
-                            print("💾 syncImages - URLs guardadas OK (insertadas: \(inserted), actualizadas: \(updated))")
-                        } catch {
-                            print("❌ syncImages - Error al guardar URLs: \(error)")
-                        }
-
-                        // Limpiar imágenes de negocios/sucursales/productos que ya no existen
-                        self.pruneOrphanedImages(checkpoint: checkpoint, ctx: ctx)
-
-                        // Descargar los datos de imagen en background
-                        let imagesCopy = data.syncImages.map { img in
-                            (entityId: img.entityId, entityType: img.entityType,
-                             bajaUrl: img.urls.baja, originalUrl: img.urls.original)
-                        }
-                        print("🖼️ syncImages - Iniciando descarga de \(imagesCopy.count) imágenes en background...")
-                        Task {
-                            await self.downloadImageData(from: imagesCopy, quality: quality)
-                        }
-
-                        let totalImages = (try? ctx.fetch(FetchDescriptor<LocalImage>()))?.count ?? 0
-                        self.updateMetadata(key: SyncMetadata.imagesKey, count: totalImages, serverSince: checkpoint.syncedAt, ctx: ctx)
-                        continuation.resume()
-
-                    case .failure(let error):
-                        print("❌ syncImages - Error de red: \(error)")
-                        continuation.resume(throwing: error)
-                    }
-                }
+        // Actualizar/insertar registros de imágenes con URLs
+        var inserted = 0, updated = 0
+        for img in images {
+            let imgId = "\(img.entityId)_\(img.entityType)"
+            let descriptor = FetchDescriptor<LocalImage>(
+                predicate: #Predicate { $0.id == imgId }
+            )
+            if let existing = try? ctx.fetch(descriptor).first {
+                existing.bajaUrl = img.bajaUrl
+                existing.originalUrl = img.originalUrl
+                updated += 1
+            } else {
+                ctx.insert(LocalImage(
+                    entityId: img.entityId,
+                    entityType: img.entityType,
+                    imagePath: img.imagePath,
+                    bajaUrl: img.bajaUrl,
+                    originalUrl: img.originalUrl
+                ))
+                inserted += 1
             }
         }
+
+        do {
+            try ctx.save()
+            print("💾 syncImages - URLs guardadas OK (insertadas: \(inserted), actualizadas: \(updated))")
+        } catch {
+            print("❌ syncImages - Error al guardar URLs: \(error)")
+        }
+
+        // Limpiar imágenes de negocios/sucursales/productos que ya no existen
+        pruneOrphanedImages(checkpoint: checkpoint, ctx: ctx)
+
+        // Descargar los datos de imagen en background
+        let imagesCopy = images.map { img in
+            (entityId: img.entityId, entityType: img.entityType,
+             bajaUrl: img.bajaUrl, originalUrl: img.originalUrl)
+        }
+        print("🖼️ syncImages - Iniciando descarga de \(imagesCopy.count) imágenes en background...")
+        Task {
+            await self.downloadImageData(from: imagesCopy, quality: quality)
+        }
+
+        let totalImages = (try? ctx.fetch(FetchDescriptor<LocalImage>()))?.count ?? 0
+        updateMetadata(key: SyncMetadata.imagesKey, count: totalImages, serverSince: checkpoint.syncedAt, ctx: ctx)
     }
 
     private func pruneOrphanedImages(checkpoint: SyncCheckpointSnapshot, ctx: ModelContext) {

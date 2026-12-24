@@ -1,4 +1,3 @@
-import CoreLocation
 import ExportedKotlinPackages
 import Foundation
 import LlegoShared
@@ -9,8 +8,6 @@ import LlegoShared
 final class OrderListRepository {
     private typealias Api = ExportedKotlinPackages.cu.llego.shared.api.OrdersApi
 
-    init() { SharedApi.ensureConfigured() }
-
     // MARK: - Fetch Orders
 
     func fetchOrders(
@@ -19,45 +16,16 @@ final class OrderListRepository {
         offset: Int = 0,
         completion: @escaping @Sendable (Result<OrderListResult, Error>) -> Void
     ) {
-        Task { @MainActor in
-            guard let jwt = AuthManager.shared.getAccessToken() else {
-                completion(
-                    .failure(
-                        NSError(
-                            domain: "OrderListRepository", code: 401,
-                            userInfo: [NSLocalizedDescriptionKey: "No autenticado"])))
-                return
-            }
-            let generation = AuthManager.shared.sessionGeneration
-
-            let outcome: ExportedKotlinPackages.cu.llego.shared.orders.OrderListOutcome
-            do {
-                outcome = try await Api.shared.fetchMyOrders(
-                    accessToken: jwt, tokenType: AuthManager.shared.tokenType, status: status,
+        SharedApi.deliver(to: completion) {
+            let page = try await SharedApi.authenticated { jwt, tokenType in
+                try await Api.shared.fetchMyOrders(
+                    accessToken: jwt, tokenType: tokenType, status: status,
                     limit: Int32(limit), offset: Int32(offset))
-            } catch {
-                print("❌ Network error: \(error.localizedDescription)")
-                completion(.failure(error))
-                return
             }
-
-            if outcome.sessionInvalidated {
-                await AuthenticatedURLSession.invalidateSession(token: jwt, generation: generation)
-            }
-            if let message = outcome.errorMessage {
-                print("❌ GraphQL Errors: \(message)")
-                completion(
-                    .failure(
-                        NSError(domain: "GraphQL", code: -1, userInfo: [NSLocalizedDescriptionKey: message])))
-                return
-            }
-
-            completion(
-                .success(
-                    OrderListResult(
-                        orders: outcome.orders.map(Self.recentOrder),
-                        totalCount: Int(outcome.totalCount),
-                        hasMore: outcome.hasMore)))
+            return OrderListResult(
+                orders: page.orders.map(Self.recentOrder),
+                totalCount: Int(page.totalCount),
+                hasMore: page.hasMore)
         }
     }
 
@@ -86,35 +54,19 @@ final class OrderListRepository {
             orderNumber: order.orderNumber,
             storeName: order.storeName,
             storeImageUrl: order.storeImageUrl,
-            date: order.createdAtMillis.map(date(fromMillis:)) ?? Date(),
+            date: order.createdAtMillis.map(Date.init(millis:)) ?? Date(),
             total: order.total,
             currency: order.currency,
             customerVisibleStatus: order.customerVisibleStatus,
             status: order.status,
-            deadlineAt: order.deadlineAtMillis.map(date(fromMillis:)),
+            deadlineAt: order.deadlineAtMillis.map(Date.init(millis:)),
             paymentStatus: order.paymentStatus,
             itemCount: Int(order.itemCount),
             items: order.items.map {
                 OrderListItem(id: $0.id, name: $0.name, quantity: Int($0.quantity), imageUrl: $0.imageUrl)
             },
-            fulfillmentMode: mapFulfillmentMode(order.deliveryMode)
+            fulfillmentMode: FulfillmentMode(apiValue: order.deliveryMode)
         )
-    }
-
-    private static func date(fromMillis millis: Int64) -> Date {
-        Date(timeIntervalSince1970: Double(millis) / 1000)
-    }
-
-    private static func mapFulfillmentMode(_ rawValue: String) -> FulfillmentMode {
-        switch rawValue.uppercased() {
-        case FulfillmentMode.pickup.rawValue:
-            return .pickup
-        case FulfillmentMode.delivery.rawValue:
-            return .delivery
-        default:
-            print("⚠️ Unknown fulfillment mode '\(rawValue)' - defaulting to delivery")
-            return .delivery
-        }
     }
 }
 

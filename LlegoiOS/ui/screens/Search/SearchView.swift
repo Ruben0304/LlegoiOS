@@ -83,7 +83,7 @@ struct SearchView: View {
                     .padding(.bottom, 100)
                 }
                 .refreshable {
-                    ApolloClientManager.shared.clearDataCache()
+                    SharedApi.clearCache()
                     viewModel.loadInitialData()
                     if !searchText.isEmpty {
                         viewModel.search(query: searchText)

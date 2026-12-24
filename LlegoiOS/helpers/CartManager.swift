@@ -1,6 +1,7 @@
-import Apollo
 import Combine
+import ExportedKotlinPackages
 import Foundation
+import LlegoShared
 
 /// Singleton para gestionar el carrito globalmente desde cualquier parte de la app
 @MainActor
@@ -14,7 +15,6 @@ class CartManager: ObservableObject {
     private let userDefaults: UserDefaults
     private let cartKey = "llego_cart_items"
     private let showcaseCartKey = "llego_showcase_cart_items"
-    private let apolloClient = ApolloClientManager.shared.apollo
 
     private init() {
         self.userDefaults = .standard
@@ -426,15 +426,10 @@ class CartManager: ObservableObject {
     private func sendAddToCartMutation(productId: String) {
         Task {
             do {
-                // Obtener JWT si está disponible
-                let jwt = await AuthManager.shared.getAccessToken()
-
-                // Llamar a la mutation de manera asíncrona
-                _ = try await apolloClient.perform(
-                    mutation: LlegoAPI.AddToCartMutation(
-                        productId: productId,
-                        jwt: jwt.map { .some($0) } ?? .none
-                    ))
+                _ = try await SharedApi.optionallyAuthenticated {
+                    try await ExportedKotlinPackages.cu.llego.shared.api.EngagementApi.shared.addToCart(
+                        accessToken: $0, tokenType: $1, productId: productId)
+                }
 
                 print("📊 Cart analytics sent for product: \(productId)")
             } catch {

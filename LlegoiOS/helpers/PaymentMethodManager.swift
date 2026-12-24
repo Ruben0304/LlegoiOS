@@ -1,6 +1,7 @@
-import Foundation
-import Apollo
 import Combine
+import ExportedKotlinPackages
+import Foundation
+import LlegoShared
 
 // MARK: - Payment Method Model
 struct PaymentMethodModel: Identifiable, Sendable {
@@ -24,23 +25,9 @@ struct PaymentMethodModel: Identifiable, Sendable {
 // MARK: - Payment Attempt Model
 struct PaymentAttemptModel: Identifiable, Sendable {
     let id: String
-    let orderId: String
-    let paymentMethodId: String
-    let subtotal: Double
-    let deliveryFee: Double
-    let includesDeliveryFee: Bool
-    let taxAmount: Double
-    let discountAmount: Double
-    let commissionAmount: Double
     let totalAmount: Double
     let currency: String
     let status: String
-    let stripePaymentIntentId: String?
-    let stripeClientSecret: String?
-    let sendsSmsNotification: Bool
-    let proofUrl: String?
-    let customerConfirmedAt: String?
-    let businessConfirmedAt: String?
 }
 
 // MARK: - Initiate Payment Result
@@ -57,75 +44,31 @@ class PaymentMethodManager: ObservableObject {
     @Published var isLoading: Bool = false
     @Published var error: String?
     
-    private let apolloClient = ApolloClientManager.shared.apollo
-    private let authManager = AuthManager.shared
-    
     private init() {}
     
     // MARK: - Fetch Payment Methods
     func fetchPaymentMethods(branchId: String? = nil) async throws -> [PaymentMethodModel] {
-        return try await withCheckedThrowingContinuation { continuation in
-            Task { @MainActor in
-                let jwt = authManager.getAccessToken()
-
-                let query = LlegoAPI.GetPaymentMethodsQuery(
-                    jwt: jwt.map { .some($0) } ?? .none,
-                    branchId: branchId.map { .some($0) } ?? .none
-                )
-                
-                apolloClient.fetchCompat(query: query, cachePolicy: .fetchIgnoringCacheData) { result in
-                    switch result {
-                    case .success(let graphQLResult):
-                        if let errors = graphQLResult.errors {
-                            print("❌ GraphQL Errors (payment methods):")
-                            errors.forEach { print("  - \($0.localizedDescription)") }
-                            continuation.resume(throwing: NSError(
-                                domain: "GraphQL",
-                                code: -1,
-                                userInfo: [NSLocalizedDescriptionKey: errors.first?.localizedDescription ?? "Error desconocido"]
-                            ))
-                            return
-                        }
-                        
-                        guard let data = graphQLResult.data?.paymentMethods else {
-                            print("⚠️ Payment methods devolvió nil")
-                            continuation.resume(throwing: NSError(
-                                domain: "GraphQL",
-                                code: -2,
-                                userInfo: [NSLocalizedDescriptionKey: "No se recibió respuesta del servidor"]
-                            ))
-                            return
-                        }
-                        
-                        let methods = data.map { pm in
-                            PaymentMethodModel(
-                                id: pm.id,
-                                name: pm.name,
-                                code: pm.code,
-                                currency: pm.currency,
-                                method: pm.method,
-                                commissionPercent: pm.commissionPercent,
-                                deliveryFeePercent: pm.deliveryFeePercent,
-                                isRefundable: pm.isRefundable,
-                                requiresProof: pm.requiresProof,
-                                requiresBusinessConfirmation: pm.requiresBusinessConfirmation,
-                                expirationMinutes: pm.expirationMinutes,
-                                isActive: pm.isActive,
-                                displayOrder: pm.displayOrder,
-                                iconUrl: pm.iconUrl,
-                                instructions: pm.instructions
-                            )
-                        }
-                        
-                        print("✅ Fetched \(methods.count) payment methods")
-                        continuation.resume(returning: methods)
-                        
-                    case .failure(let error):
-                        print("❌ Error fetching payment methods: \(error.localizedDescription)")
-                        continuation.resume(throwing: error)
-                    }
-                }
-            }
+        try await SharedApi.optionallyAuthenticated {
+            try await ExportedKotlinPackages.cu.llego.shared.api.PaymentsApi.shared.fetchPaymentMethods(
+                accessToken: $0, tokenType: $1, branchId: branchId)
+        }.methods.map { pm in
+            PaymentMethodModel(
+                id: pm.id,
+                name: pm.name,
+                code: pm.code,
+                currency: pm.currency,
+                method: pm.method,
+                commissionPercent: pm.commissionPercent,
+                deliveryFeePercent: pm.deliveryFeePercent,
+                isRefundable: pm.isRefundable,
+                requiresProof: pm.requiresProof,
+                requiresBusinessConfirmation: pm.requiresBusinessConfirmation,
+                expirationMinutes: pm.expirationMinutes.map(Int.init),
+                isActive: pm.isActive,
+                displayOrder: Int(pm.displayOrder),
+                iconUrl: pm.iconUrl,
+                instructions: pm.instructions
+            )
         }
     }
     
